@@ -8,6 +8,9 @@ HTTP・WebSocket・USB Serial接続を提供します。CoreS3ではサーボと
 
 このリポジトリはデバイス本体側のファームウェアです。外部クライアントの実装は含みません。
 
+> **このブランチ（moon-clock-pet）について**: M5Stack StopWatch向けに、月齢時計・ペット育成・アラームを追加した派生ブランチです。
+> 機能、操作、ビルド方法、元プロジェクトの取り込み方は[docs/moon_clock_branch.ja.md](docs/moon_clock_branch.ja.md)を参照してください。
+
 ## 最新リリース: v0.4.1
 
 ### StopWatchスマホカメラ
