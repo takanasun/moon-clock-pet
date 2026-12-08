@@ -656,7 +656,17 @@ void MoonClockView::drawFrame(unsigned long now, uint32_t unixUtc, bool timeVali
                       : 0.0f;
   const float progress = p > 1.0f ? 1.0f : p;
   const float x = hopFromX_ + (hopToX_ - hopFromX_) * progress;
+  if (eventShown() != 0) {
+    drawEventDeco(now, eventShown(), moonCenterX() + moonRadius() * 78 / 100, hopGroundY());
+  }
   drawCharacter(now, static_cast<int32_t>(lroundf(x)), hopGroundY(), progress, hopMovingLeft_);
+  if (outingPhase_ == 2) {
+    canvas_.setTextDatum(middle_center);
+    canvas_.setFont(&kJaFont16);
+    canvas_.setTextColor(canvas_.color565(210, 215, 235));
+    canvas_.drawString("おでかけちゅう…", moonCenterX(), hopGroundY() - 24);
+    canvas_.setTextDatum(top_left);
+  }
   drawCare(now);
 }
 
@@ -758,6 +768,10 @@ bool MoonClockView::clockTap(int32_t px, int32_t py, unsigned long now) {
 
 bool MoonClockView::petTouch(int32_t x, int32_t y, bool wasPressed, bool isPressed, unsigned long now) {
   if (!active_ || page_ != Page::Clock || editing_) {
+    petting_ = false;
+    return false;
+  }
+  if (outingPhase_ != 0) {
     petting_ = false;
     return false;
   }
@@ -883,6 +897,35 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
     dexSeen_ |= (1UL << petIdx_);
     careDirty_ = true;
   }
+  // Outing progress (also when the time is not valid).
+  if (outingPhase_ == 1 && now - outingMs_ >= 1600) {
+    outingPhase_ = 2;
+    outingMs_ = now;
+  } else if (outingPhase_ == 2 && now - outingMs_ >= outingAwayMs_) {
+    outingPhase_ = 3;
+    outingMs_ = now;
+    // Bring back a souvenir, a new one if possible.
+    int item = static_cast<int>(random(12));
+    for (int k = 0; k < 12; ++k) {
+      const int cand = (item + k) % 12;
+      if (!(souvenirMask_ & (1u << cand))) {
+        item = cand;
+        break;
+      }
+    }
+    souvenirGot_ = static_cast<int8_t>(item);
+    souvenirMsgUntilMs_ = now + 13000;
+    if (!outingTest_) {
+      souvenirMask_ |= static_cast<uint16_t>(1u << item);
+      mood_ = mood_ + 3.0f > 100.0f ? 100.0f : mood_ + 3.0f;
+      careDirty_ = true;
+    }
+    cheerStartMs_ = now;
+    cheerUntilMs_ = now + 4600;
+  } else if (outingPhase_ == 3 && now - outingMs_ >= 1600) {
+    outingPhase_ = 0;
+    outingTest_ = false;
+  }
   bool daytime = true;
   if (timeValid) {
     tm local = {};
@@ -947,6 +990,60 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
       if (daytime) careAlert_ = true;
       careDirty_ = true;
       Serial.printf("[care] step goal %u reached\n", static_cast<unsigned>(goalSteps_));
+    }
+    // Seasonal event of the day: a greeting and a little mood bonus, once per event day.
+    {
+      int ev = 0;
+      const int mon = local.tm_mon + 1;
+      const int md = local.tm_mday;
+      if (mon == 1 && md <= 3) ev = 1;
+      else if (mon == 2 && md == 3) ev = 2;
+      else if (mon == 2 && md == 14) ev = 3;
+      else if (mon == 3 && md == 3) ev = 4;
+      else if (mon == 5 && md == 5) ev = 5;
+      else if (mon == 7 && md == 7) ev = 6;
+      else if (mon == 10 && md == 31) ev = 8;
+      else if (mon == 12 && (md == 24 || md == 25)) ev = 9;
+      else if (mon == 12 && md == 31) ev = 10;
+      else if ((mon == 9 && md >= 8) || (mon == 10 && md <= 10)) {
+        // Moon viewing: the day the moon is closest to full.
+        double age = fmod(static_cast<double>(unixUtc) + 43200.0 - static_cast<double>(kNewMoonEpochUnix),
+                          kSynodicDays * 86400.0);
+        if (age < 0.0) age += kSynodicDays * 86400.0;
+        const double d = age / 86400.0;
+        if (d > 14.0 && d < 15.6) ev = 7;
+      }
+      eventToday_ = static_cast<int8_t>(ev);
+      if (ev != 0 && eventDoneKey_ != dayKey && daytime) {
+        eventDoneKey_ = dayKey;
+        eventMsgUntilMs_ = now + 12000;
+        mood_ = mood_ + 3.0f > 100.0f ? 100.0f : mood_ + 3.0f;
+        cheerStartMs_ = now;
+        cheerUntilMs_ = now + 3000;
+        careDirty_ = true;
+        Serial.printf("[care] event %d\n", ev);
+      }
+    }
+    // Walking far makes the pet go out and bring back a souvenir.
+    if (outingDayKey_ != dayKey) {
+      outingDayKey_ = dayKey;
+      outingMask_ = 0;
+      careDirty_ = true;
+    }
+    if (stepsValid_ && outingPhase_ == 0 && daytime && !hungry_ && !sick_ && poopCount_ == 0 && !sleeping_) {
+      static const uint16_t kOutingSteps[3] = {1500, 4000, 8000};
+      for (int m = 0; m < 3; ++m) {
+        if (todaySteps_ >= kOutingSteps[m] && !(outingMask_ & (1u << m))) {
+          outingMask_ |= static_cast<uint8_t>(1u << m);
+          outingPhase_ = 1;
+          outingMs_ = now;
+          outingAwayMs_ = 70000UL + static_cast<unsigned long>(random(50000));
+          outingTest_ = false;
+          careDirty_ = true;
+          Serial.println("[care] outing");
+          break;
+        }
+      }
     }
     if (dayKey != sweetDayKey_) {
       sweetDayKey_ = dayKey;
@@ -1104,6 +1201,12 @@ void MoonClockView::drawCareButton(int kind, int32_t x, int32_t y, unsigned long
   drawCareIcon(kind, x, y);
 }
 
+static const char* const kSouvenirNames[12] = {"みかん", "どんぐり", "ひまわり", "かいがら", "ほしのかけら", "よつばのクローバー",
+                                               "きれいないし", "とりのはね", "きっぷ", "おはな", "すず", "ふうりん"};
+static const char* const kEventGreetings[11] = {"", "あけましておめでとう！", "まめまきだ〜！", "ハッピーバレンタイン！",
+                                                "ひなまつりだよ〜", "こいのぼりだ〜！", "たなばただよ！",
+                                                "おつきみだ〜！", "トリックオアトリート！", "メリークリスマス！", "よいおとしを〜！"};
+
 void MoonClockView::drawCare(unsigned long now) {
   M5Canvas& c = canvas_;
   const int32_t groundY = hopGroundY();
@@ -1151,8 +1254,18 @@ void MoonClockView::drawCare(unsigned long now) {
   }
   // Speech bubble: sick > hungry > poop.
   const char* msg = nullptr;
+  static char souvenirMsgBuf[40];
   if (flushing) {
     msg = "あらら〜";
+  } else if (outingPhase_ == 1) {
+    msg = "いってきます！";
+  } else if (outingPhase_ == 3) {
+    msg = "ただいま〜！";
+  } else if (now < souvenirMsgUntilMs_ && souvenirGot_ >= 0 && outingPhase_ == 0) {
+    snprintf(souvenirMsgBuf, sizeof(souvenirMsgBuf), "おみやげは%s！", kSouvenirNames[souvenirGot_]);
+    msg = souvenirMsgBuf;
+  } else if (now < eventMsgUntilMs_ && eventShown() != 0 && !sick_) {
+    msg = kEventGreetings[eventShown() % 11];
   } else if (now < goalMsgUntilMs_ && !sick_) {
     msg = "もくひょうたっせい！";
   } else if (sick_) {
@@ -1180,6 +1293,9 @@ void MoonClockView::drawCare(unsigned long now) {
     c.setTextColor(c.color565(40, 45, 70));
     c.drawString(msg, bx + w / 2, by + h / 2);
     c.setTextDatum(top_left);
+    if (now < souvenirMsgUntilMs_ && souvenirGot_ >= 0 && outingPhase_ == 0 && msg == souvenirMsgBuf) {
+      drawSouvenirIcon(souvenirGot_, bx + w + 16, by + h / 2, 11);
+    }
   }
   // Action buttons.
   const bool vis[3] = {hungry_, sick_, poopCount_ > 0};
@@ -1825,6 +1941,18 @@ void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
                                   float hopProgress, bool facingLeft) {
   const bool dizzy = now < dizzyUntilMs_;
   const bool cheer = !dizzy && now < cheerUntilMs_;
+
+  // Out for a walk: slide off to the right, stay away, then slide back in.
+  if (outingPhase_ == 2) {
+    charX_ = -1000;  // nobody to stroke
+    return;
+  }
+  if (outingPhase_ == 1 || outingPhase_ == 3) {
+    float t = static_cast<float>(now - outingMs_) / 1600.0f;
+    if (t > 1.0f) t = 1.0f;
+    const float away = outingPhase_ == 1 ? t * t : (1.0f - t) * (1.0f - t);
+    x += static_cast<int32_t>(static_cast<float>(M5.Display.width() - x) * away);
+  }
 
   // Blue robot (pet 2): turns into a car and back every minute, with a puff of smoke.
   const bool isRobot = shownPet() == 2 && !sleeping_;
@@ -3139,8 +3267,9 @@ const HitBox kAlEditBoxes[8] = {{98, 150, 86, 34}, {202, 150, 86, 34},
                                 {98, 194, 44, 34}, {146, 194, 44, 34}, {194, 194, 44, 34}, {242, 194, 44, 34},
                                 {123, 244, 140, 40}, {0, 0, 0, 0}};
 const HitBox kSetBoxes[4] = {{98, 80, 190, 34}, {98, 118, 190, 34}, {98, 156, 190, 34}, {98, 194, 190, 34}};
-const HitBox kCareTestBox = {98, 232, 92, 34};
-const HitBox kPetTestBox = {196, 232, 92, 34};
+const HitBox kCareTestBox = {98, 232, 60, 34};
+const HitBox kPetTestBox = {163, 232, 60, 34};
+const HitBox kEventTestBox = {228, 232, 60, 34};
 
 HitBox scaledRect(const HitBox& b) {
   const float s = layoutScale();
@@ -3441,6 +3570,198 @@ void MoonClockView::drawGamesPage(unsigned long now) {
 }
 
 
+// ---- Seasonal decorations and souvenirs ---------------------------------------------
+void MoonClockView::drawEventDeco(unsigned long now, int event, int32_t gx, int32_t gy) {
+  auto& c = canvas_;
+  const uint16_t white = c.color565(250, 250, 245);
+  switch (event) {
+    case 1: {  // kagami mochi
+      c.fillEllipse(gx, gy - 4, 17, 6, white);
+      c.fillEllipse(gx, gy - 13, 12, 5, white);
+      c.fillCircle(gx, gy - 21, 5, c.color565(240, 130, 40));
+      c.fillRect(gx - 8, gy - 28, 16, 3, c.color565(70, 150, 70));
+      break;
+    }
+    case 2: {  // setsubun: a box of beans
+      c.fillRect(gx - 12, gy - 14, 24, 14, c.color565(200, 150, 80));
+      c.drawRect(gx - 12, gy - 14, 24, 14, c.color565(120, 80, 40));
+      for (int i = 0; i < 5; ++i) c.fillCircle(gx - 8 + i * 4, gy - 16 + (i & 1), 2, c.color565(240, 225, 170));
+      break;
+    }
+    case 3: {  // valentine: chocolate heart
+      drawHeart(gx, gy - 12, c.color565(110, 60, 40));
+      drawHeart(gx + 10, gy - 22, c.color565(255, 120, 160));
+      break;
+    }
+    case 4: {  // hinamatsuri: peach blossoms
+      for (int k = 0; k < 5; ++k) {
+        const float a = static_cast<float>(k) * 1.2566f;
+        c.fillCircle(gx + static_cast<int32_t>(cosf(a) * 6.0f), gy - 14 + static_cast<int32_t>(sinf(a) * 6.0f), 4,
+                     c.color565(255, 170, 200));
+      }
+      c.fillCircle(gx, gy - 14, 3, c.color565(255, 225, 120));
+      c.drawFastVLine(gx, gy - 8, 8, c.color565(110, 80, 50));
+      break;
+    }
+    case 5: {  // koinobori
+      c.drawFastVLine(gx - 14, gy - 44, 44, c.color565(150, 120, 80));
+      const int32_t sway = static_cast<int32_t>(sinf(static_cast<float>(now) * 0.004f) * 2.0f);
+      c.fillEllipse(gx + 2 + sway, gy - 38, 14, 6, c.color565(230, 70, 70));
+      c.fillTriangle(gx + 16 + sway, gy - 38, gx + 26 + sway, gy - 44, gx + 26 + sway, gy - 32, c.color565(230, 70, 70));
+      c.fillEllipse(gx + 2 + sway, gy - 26, 14, 6, c.color565(70, 130, 230));
+      c.fillTriangle(gx + 16 + sway, gy - 26, gx + 26 + sway, gy - 32, gx + 26 + sway, gy - 20, c.color565(70, 130, 230));
+      c.fillCircle(gx - 8 + sway, gy - 39, 1, white);
+      c.fillCircle(gx - 8 + sway, gy - 27, 1, white);
+      break;
+    }
+    case 6: {  // tanabata: a bamboo with wish strips
+      c.drawLine(gx, gy, gx + 6, gy - 54, c.color565(70, 150, 80));
+      c.drawLine(gx + 1, gy, gx + 7, gy - 54, c.color565(70, 150, 80));
+      static const uint16_t kStrip[4] = {0xF81F, 0xFFE0, 0x07FF, 0xFD20};
+      for (int k = 0; k < 4; ++k) {
+        const int32_t sx = gx + (k & 1 ? 10 : -10);
+        const int32_t sy = gy - 46 + k * 11;
+        c.fillRect(sx - 2, sy, 5, 12, kStrip[k]);
+        c.drawLine(gx + 2 + k, sy + 2, sx, sy, c.color565(90, 120, 90));
+      }
+      break;
+    }
+    case 7: {  // moon viewing: dango and pampas grass
+      c.fillCircle(gx - 4, gy - 4, 5, white);
+      c.fillCircle(gx + 6, gy - 4, 5, white);
+      c.fillCircle(gx + 1, gy - 12, 5, white);
+      c.drawLine(gx + 16, gy, gx + 12, gy - 28, c.color565(200, 180, 110));
+      c.drawLine(gx + 17, gy, gx + 18, gy - 30, c.color565(200, 180, 110));
+      c.drawLine(gx + 18, gy, gx + 24, gy - 26, c.color565(200, 180, 110));
+      break;
+    }
+    case 8: {  // halloween pumpkin
+      c.fillEllipse(gx, gy - 11, 14, 11, c.color565(240, 130, 30));
+      c.fillRect(gx - 2, gy - 25, 4, 5, c.color565(70, 120, 50));
+      c.fillTriangle(gx - 7, gy - 14, gx - 3, gy - 14, gx - 5, gy - 18, c.color565(60, 30, 10));
+      c.fillTriangle(gx + 3, gy - 14, gx + 7, gy - 14, gx + 5, gy - 18, c.color565(60, 30, 10));
+      c.fillRect(gx - 6, gy - 8, 12, 3, c.color565(60, 30, 10));
+      break;
+    }
+    case 9: {  // christmas tree
+      c.fillRect(gx - 2, gy - 6, 4, 6, c.color565(110, 70, 40));
+      c.fillTriangle(gx, gy - 34, gx - 14, gy - 16, gx + 14, gy - 16, c.color565(40, 140, 70));
+      c.fillTriangle(gx, gy - 22, gx - 17, gy - 4, gx + 17, gy - 4, c.color565(30, 120, 60));
+      const bool blink = (now / 500) % 2 == 0;
+      c.fillCircle(gx - 7, gy - 10, 2, blink ? c.color565(255, 80, 80) : c.color565(255, 220, 90));
+      c.fillCircle(gx + 6, gy - 14, 2, blink ? c.color565(255, 220, 90) : c.color565(255, 80, 80));
+      c.fillCircle(gx, gy - 24, 2, c.color565(120, 180, 255));
+      c.fillTriangle(gx, gy - 42, gx - 4, gy - 35, gx + 4, gy - 35, c.color565(255, 225, 80));
+      break;
+    }
+    case 10: {  // new year's eve: a bowl of soba
+      c.fillRect(gx - 12, gy - 10, 24, 10, c.color565(200, 60, 60));
+      c.fillEllipse(gx, gy - 10, 12, 3, c.color565(230, 200, 150));
+      c.drawLine(gx - 8, gy - 12, gx + 8, gy - 9, c.color565(150, 120, 80));
+      c.drawLine(gx - 8, gy - 9, gx + 8, gy - 12, c.color565(150, 120, 80));
+      c.drawLine(gx + 4, gy - 16, gx + 10, gy - 30, c.color565(200, 170, 110));
+      c.drawLine(gx + 7, gy - 16, gx + 13, gy - 30, c.color565(200, 170, 110));
+      break;
+    }
+    default: break;
+  }
+}
+
+void MoonClockView::drawSouvenirIcon(int item, int32_t cx, int32_t cy, int32_t s) {
+  auto& c = canvas_;
+  const int32_t u = s;  // radius
+  switch (item) {
+    case 0:  // mikan
+      c.fillCircle(cx, cy + u / 6, u * 9 / 10, c.color565(250, 150, 30));
+      c.fillTriangle(cx - 1, cy - u * 3 / 4, cx + u / 2, cy - u, cx + u / 4, cy - u / 3, c.color565(70, 160, 60));
+      break;
+    case 1:  // acorn
+      c.fillEllipse(cx, cy + u / 4, u * 3 / 4, u, c.color565(160, 100, 50));
+      c.fillEllipse(cx, cy - u / 3, u * 4 / 5, u / 2, c.color565(110, 70, 40));
+      break;
+    case 2:  // sunflower
+      for (int k = 0; k < 8; ++k) {
+        const float a = static_cast<float>(k) * 0.7854f;
+        c.fillCircle(cx + static_cast<int32_t>(cosf(a) * u * 0.7f), cy + static_cast<int32_t>(sinf(a) * u * 0.7f),
+                     u / 3 + 1, c.color565(255, 210, 40));
+      }
+      c.fillCircle(cx, cy, u / 2, c.color565(110, 70, 30));
+      break;
+    case 3:  // shell
+      c.fillTriangle(cx, cy + u, cx - u, cy - u / 3, cx + u, cy - u / 3, c.color565(250, 180, 190));
+      c.fillCircle(cx, cy - u / 3, u, c.color565(250, 190, 200));
+      c.drawLine(cx, cy + u, cx - u / 2, cy - u / 2, c.color565(210, 130, 150));
+      c.drawLine(cx, cy + u, cx + u / 2, cy - u / 2, c.color565(210, 130, 150));
+      c.drawLine(cx, cy + u, cx, cy - u / 2, c.color565(210, 130, 150));
+      break;
+    case 4:  // star fragment
+      c.fillTriangle(cx, cy - u, cx - u * 9 / 10, cy + u * 2 / 3, cx + u * 9 / 10, cy + u * 2 / 3, c.color565(255, 225, 90));
+      c.fillTriangle(cx, cy + u, cx - u * 9 / 10, cy - u * 2 / 3, cx + u * 9 / 10, cy - u * 2 / 3, c.color565(255, 225, 90));
+      break;
+    case 5:  // four-leaf clover
+      c.fillCircle(cx - u / 2, cy - u / 2, u / 2 + 1, c.color565(60, 180, 90));
+      c.fillCircle(cx + u / 2, cy - u / 2, u / 2 + 1, c.color565(60, 180, 90));
+      c.fillCircle(cx - u / 2, cy + u / 2, u / 2 + 1, c.color565(60, 180, 90));
+      c.fillCircle(cx + u / 2, cy + u / 2, u / 2 + 1, c.color565(60, 180, 90));
+      break;
+    case 6:  // pretty stone
+      c.fillEllipse(cx, cy + u / 4, u, u * 3 / 4, c.color565(150, 155, 170));
+      c.fillEllipse(cx - u / 3, cy, u / 3, u / 4, c.color565(210, 215, 230));
+      break;
+    case 7:  // feather
+      c.fillEllipse(cx, cy, u / 2, u, c.color565(110, 170, 240));
+      c.drawLine(cx - u / 2, cy + u, cx + u / 3, cy - u, c.color565(60, 100, 170));
+      break;
+    case 8:  // ticket
+      c.fillRect(cx - u, cy - u * 2 / 3, u * 2, u * 4 / 3, c.color565(240, 225, 170));
+      c.fillCircle(cx - u, cy, u / 4, c.color565(16, 18, 30));
+      c.fillCircle(cx + u, cy, u / 4, c.color565(16, 18, 30));
+      c.drawFastHLine(cx - u / 2, cy, u, c.color565(150, 110, 70));
+      break;
+    case 9:  // flower
+      for (int k = 0; k < 5; ++k) {
+        const float a = static_cast<float>(k) * 1.2566f;
+        c.fillCircle(cx + static_cast<int32_t>(cosf(a) * u * 0.6f), cy + static_cast<int32_t>(sinf(a) * u * 0.6f),
+                     u / 2, c.color565(255, 150, 190));
+      }
+      c.fillCircle(cx, cy, u / 3, c.color565(255, 225, 100));
+      break;
+    case 10:  // bell
+      c.fillCircle(cx, cy, u * 4 / 5, c.color565(250, 200, 60));
+      c.fillRect(cx - u / 2, cy - u, u, u / 3, c.color565(200, 50, 50));
+      c.fillCircle(cx, cy + u / 2, 2, c.color565(120, 90, 20));
+      break;
+    default:  // wind chime
+      c.fillCircle(cx, cy - u / 4, u * 4 / 5, c.color565(170, 230, 255));
+      c.fillRect(cx - u, cy - u / 4, u * 2, u, c.color565(16, 18, 30));
+      c.drawFastVLine(cx, cy + u / 2, u / 2, c.color565(120, 200, 230));
+      c.fillRect(cx - 2, cy + u, 5, u / 2, c.color565(255, 190, 220));
+      break;
+  }
+}
+
+void MoonClockView::eventTestStep(unsigned long now) {
+  // Cycle through the events 1..10, then an outing, then back to the real thing.
+  eventTestStep_ = (eventTestStep_ + 1) % 12;
+  if (eventTestStep_ >= 1 && eventTestStep_ <= 10) {
+    eventOverride_ = static_cast<int8_t>(eventTestStep_);
+    eventMsgUntilMs_ = now + 9000;
+  } else if (eventTestStep_ == 11) {
+    eventOverride_ = -1;
+    eventMsgUntilMs_ = 0;
+    outingPhase_ = 1;
+    outingMs_ = now;
+    outingAwayMs_ = 4000;
+    outingTest_ = true;
+  } else {
+    eventOverride_ = -1;
+    eventMsgUntilMs_ = 0;
+    eventTestStep_ = 0;
+  }
+  Serial.printf("[event] test step %d\n", eventTestStep_);
+}
+
+
 // ---- Step goal and 7-day record page ---------------------------------------------
 namespace {
 const HitBox kGoalMinus = {88, 292, 90, 34};
@@ -3558,7 +3879,16 @@ HitBox dexCell(int i) {
 void MoonClockView::dexTap(int32_t x, int32_t y, unsigned long now) {
   (void)now;
   if (hitRect(kDexPrev, x, y) || hitRect(kDexNext, x, y)) {
-    dexPage_ = static_cast<uint8_t>((dexPage_ + 1) % ((kDexCount + kDexPerPage - 1) / kDexPerPage));
+    dexPage_ = static_cast<uint8_t>((dexPage_ + 1) % 3);  // 2 pet pages and the souvenirs
+    return;
+  }
+  if (dexPage_ == 2) {
+    for (int c = 0; c < 12; ++c) {
+      if (hitRect(dexCell(c), x, y)) {
+        svSel_ = static_cast<int8_t>(c);
+        return;
+      }
+    }
     return;
   }
   for (int c = 0; c < kDexPerPage; ++c) {
@@ -3579,6 +3909,46 @@ void MoonClockView::drawDexPage(unsigned long now) {
   const uint16_t track = canvas_.color565(28, 34, 56);
   const uint16_t shadow = canvas_.color565(58, 64, 88);
   canvas_.fillSprite(bg);
+  if (dexPage_ == 2) {
+    const int32_t scx = M5.Display.width() / 2;
+    int got = 0;
+    for (int i = 0; i < 12; ++i) if (souvenirMask_ & (1u << i)) ++got;
+    canvas_.setTextDatum(middle_center);
+    canvas_.setFont(&kJaFont16);
+    canvas_.setTextColor(dim);
+    canvas_.drawString("おみやげ", scx - static_cast<int32_t>(26 * layoutScale()), layoutY(46));
+    char sc[12];
+    snprintf(sc, sizeof(sc), "%d/12", got);
+    canvas_.setFont(&fonts::Font2);
+    canvas_.setTextColor(accent);
+    canvas_.drawString(sc, scx + static_cast<int32_t>(34 * layoutScale()), layoutY(46));
+    canvas_.setFont(&fonts::Font4);
+    canvas_.setTextColor(accent);
+    const HitBox spa = scaledRect(kDexPrev);
+    const HitBox sna = scaledRect(kDexNext);
+    canvas_.drawString("<", spa.x + spa.w / 2, spa.y + spa.h / 2);
+    canvas_.drawString(">", sna.x + sna.w / 2, sna.y + sna.h / 2);
+    for (int i = 0; i < 12; ++i) {
+      const HitBox r = scaledRect(dexCell(i));
+      const bool have = (souvenirMask_ & (1u << i)) != 0;
+      canvas_.fillRoundRect(r.x, r.y, r.w, r.h, 8, track);
+      if (i == svSel_) canvas_.drawRoundRect(r.x, r.y, r.w, r.h, 8, accent);
+      if (have) {
+        drawSouvenirIcon(i, r.x + r.w / 2, r.y + r.h / 2, r.h / 4 + 2);
+      } else {
+        canvas_.fillCircle(r.x + r.w / 2, r.y + r.h / 2, r.h / 5, shadow);
+      }
+    }
+    const int sel = svSel_ < 0 || svSel_ >= 12 ? 0 : svSel_;
+    canvas_.setFont(&kJaFont16);
+    canvas_.setTextColor(white);
+    canvas_.drawString((souvenirMask_ & (1u << sel)) ? kSouvenirNames[sel] : "???", scx, layoutY(276));
+    canvas_.setTextColor(dim);
+    canvas_.drawString("あるいてもらってくるよ", scx, layoutY(300));
+    canvas_.setTextDatum(top_left);
+    drawPageDots(layoutY(334));
+    return;
+  }
   const int32_t cx = M5.Display.width() / 2;
   int seen = 0;
   for (int i = 0; i < kDexCount; ++i) {
@@ -3809,6 +4179,8 @@ void MoonClockView::settingsTap(int32_t x, int32_t y, unsigned long now) {
     Serial.println("[moon] body reset");
   } else if (hitRect(kCareTestBox, x, y)) {
     careTestStep(now);
+  } else if (hitRect(kEventTestBox, x, y)) {
+    eventTestStep(now);
   } else if (hitRect(kPetTestBox, x, y)) {
     // Preview: pets 0..9 one by one, then the sleeping pose, then back to the real pet.
     petTestStep_ = (petTestStep_ + 1) % 35;
@@ -3963,7 +4335,7 @@ void MoonClockView::drawSettingsPage(unsigned long now) {
     canvas_.fillRoundRect(t.x, t.y, t.w, t.h, 12, canvas_.color565(70, 62, 100));
     canvas_.setFont(&fonts::Font4);
     canvas_.setTextColor(white);
-    static const char* const kLabels[4] = {"CARE TEST", "-> HUNGRY", "-> POOP", "-> SICK"};
+    static const char* const kLabels[4] = {"CARE", "HUNGRY", "POOP", "SICK"};
     canvas_.setFont(&fonts::Font2);
     canvas_.drawString(kLabels[careTestStep_ % 4], t.x + t.w / 2, t.y + t.h / 2);
     const HitBox pt = scaledRect(kPetTestBox);
@@ -3976,9 +4348,18 @@ void MoonClockView::drawSettingsPage(unsigned long now) {
     } else if (eggPreview_) {
       snprintf(plabel, sizeof(plabel), "EGG");
     } else {
-      snprintf(plabel, sizeof(plabel), "PET TEST");
+      snprintf(plabel, sizeof(plabel), "PET");
     }
     canvas_.drawString(plabel, pt.x + pt.w / 2, pt.y + pt.h / 2);
+    {
+      const HitBox et = scaledRect(kEventTestBox);
+      canvas_.fillRoundRect(et.x, et.y, et.w, et.h, 12, canvas_.color565(70, 62, 100));
+      char elabel[12];
+      if (eventOverride_ >= 0) snprintf(elabel, sizeof(elabel), "EVT %d", eventOverride_);
+      else if (outingTest_) snprintf(elabel, sizeof(elabel), "OUT");
+      else snprintf(elabel, sizeof(elabel), "EVENT");
+      canvas_.drawString(elabel, et.x + et.w / 2, et.y + et.h / 2);
+    }
     canvas_.setFont(&kJaFont16);
     canvas_.setTextColor(white);
   }

@@ -82,6 +82,18 @@ public:
   }
   // Evolution egg: before the form changes the pet turns into an egg at bedtime;
   // touching it the next day makes it hatch in a puff of smoke.
+  // Seasonal events and the outing (souvenirs).
+  uint16_t souvenirMask() const { return souvenirMask_; }
+  int32_t eventDoneKey() const { return eventDoneKey_; }
+  int32_t outingDayKey() const { return outingDayKey_; }
+  uint8_t outingMask() const { return outingMask_; }
+  void setEventOuting(int32_t eventDone, uint16_t souvenirs, int32_t outingDay, uint8_t outingMask) {
+    eventDoneKey_ = eventDone;
+    souvenirMask_ = souvenirs;
+    outingDayKey_ = outingDay;
+    outingMask_ = outingMask;
+  }
+  void eventTestStep(unsigned long now);
   // Daily step goal and the last 7 days (index 0 = six days ago ... 6 = today).
   uint32_t stepGoal() const { return goalSteps_; }
   int32_t goalDoneKey() const { return goalDoneKey_; }
@@ -231,6 +243,9 @@ private:
   void drawPomodoroPage(unsigned long now);
   void drawAlarmPage(unsigned long now);
   void drawDexPage(unsigned long now);
+  void drawEventDeco(unsigned long now, int event, int32_t gx, int32_t gy);
+  void drawSouvenirIcon(int item, int32_t cx, int32_t cy, int32_t s);
+  int eventShown() const { return eventOverride_ >= 0 ? eventOverride_ : eventToday_; }
   void drawStepsPage(unsigned long now);
   void drawGamesPage(unsigned long now);
   void gamesTap(int32_t x, int32_t y, unsigned long now);
@@ -309,6 +324,21 @@ private:
   float liftOverride_ = -1.0f;      // game: draw the pet at exactly this height
   float gameBudget_ = 6.0f;
   unsigned long gameBudgetMs_ = 0;
+  int8_t eventOverride_ = -1;    // settings test
+  int8_t eventToday_ = 0;
+  uint8_t eventTestStep_ = 0;
+  int32_t eventDoneKey_ = -1;
+  unsigned long eventMsgUntilMs_ = 0;
+  uint8_t outingPhase_ = 0;      // 0 home, 1 leaving, 2 away, 3 coming back
+  unsigned long outingMs_ = 0;
+  unsigned long outingAwayMs_ = 70000UL;
+  bool outingTest_ = false;
+  int32_t outingDayKey_ = -1;
+  uint8_t outingMask_ = 0;
+  uint16_t souvenirMask_ = 0;
+  int8_t souvenirGot_ = -1;
+  unsigned long souvenirMsgUntilMs_ = 0;
+  int8_t svSel_ = 0;
   uint32_t goalSteps_ = 6000;
   int32_t goalDoneKey_ = -1;
   unsigned long goalMsgUntilMs_ = 0;

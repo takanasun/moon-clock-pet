@@ -6679,6 +6679,10 @@ void saveMoonCare() {
   p.putBool("egg", moonClockView.egg());
   p.putUInt("dex32", moonClockView.dexSeen());
   p.putUInt("goal", moonClockView.stepGoal());
+  p.putInt("evk", moonClockView.eventDoneKey());
+  p.putUShort("sv", moonClockView.souvenirMask());
+  p.putInt("ovk", moonClockView.outingDayKey());
+  p.putUChar("omk", moonClockView.outingMask());
   p.putInt("gdone", moonClockView.goalDoneKey());
   p.putUChar("npet", static_cast<uint8_t>(moonClockView.nextPet()));
   p.putFloat("msum", moonClockView.moodSum());
@@ -6703,6 +6707,10 @@ void loadMoonCare() {
   const bool egg = eggVer && p.getBool("egg", false);
   const int nextPet = p.getUChar("npet", 0);
   const uint32_t goalSteps = p.getUInt("goal", 6000);
+  const int32_t eventDone = p.getInt("evk", -1);
+  const uint16_t souvenirs = p.getUShort("sv", 0);
+  const int32_t outingDay = p.getInt("ovk", -1);
+  const uint8_t outingMask = p.getUChar("omk", 0);
   const int32_t goalDone = p.getInt("gdone", -1);
   const uint32_t dexSeen = p.getUInt("dex32", p.getUShort("dex16", p.getUChar("dex", 0)));
   const bool petFixed = p.getBool("pfix", false);
@@ -6725,6 +6733,7 @@ void loadMoonCare() {
   }
   moonClockView.setEgg(egg, nextPet);
   moonClockView.setGoal(goalSteps, goalDone);
+  moonClockView.setEventOuting(eventDone, souvenirs, outingDay, outingMask);
   moonClockView.setDexSeen(dexSeen | 1UL);
   moonClockView.setPet(petIdx, petPeriod, moodSum, moodMin);
   moonClockView.setCare(mood, hungry, poop, sick, mealKey, pending, lastSweet, millis());
