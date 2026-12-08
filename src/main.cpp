@@ -6676,6 +6676,8 @@ void saveMoonCare() {
   p.putUInt("swt", moonClockView.lastSweetUnix());
   p.putUChar("pet", static_cast<uint8_t>(moonClockView.petIndex()));
   p.putInt("pper", moonClockView.petPeriod());
+  p.putBool("egg", moonClockView.egg());
+  p.putUChar("npet", static_cast<uint8_t>(moonClockView.nextPet()));
   p.putFloat("msum", moonClockView.moodSum());
   p.putFloat("mmin", moonClockView.moodMinutes());
   p.end();
@@ -6695,10 +6697,30 @@ void loadMoonCare() {
   // The bug and cactus pets were removed: map old saved numbers to the new list.
   if (petIdx == 5 || petIdx == 9) petIdx = 0;
   else if (petIdx >= 6) petIdx -= 1;
-  const int32_t petPeriod = p.getInt("pper", -1);
+  int32_t petPeriod = p.getInt("pper", -1);
+  const bool eggVer = p.getBool("egv", false);
+  if (!eggVer) petPeriod = -1;  // the period boundary moved to 22:00: start counting again
+  const bool egg = eggVer && p.getBool("egg", false);
+  const int nextPet = p.getUChar("npet", 0);
+  const bool petFixed = p.getBool("pfix", false);
+  if (!petFixed) petIdx = 0;  // one-time: go back to Clawd as the home pet
   const float moodSum = p.getFloat("msum", 0.0f);
   const float moodMin = p.getFloat("mmin", 0.0f);
   p.end();
+  if (!petFixed) {
+    Preferences w;
+    w.begin("moon", false);
+    w.putBool("pfix", true);
+    w.putUChar("pet", 0);
+    w.end();
+  }
+  if (!eggVer) {
+    Preferences w;
+    w.begin("moon", false);
+    w.putBool("egv", true);
+    w.end();
+  }
+  moonClockView.setEgg(egg, nextPet);
   moonClockView.setPet(petIdx, petPeriod, moodSum, moodMin);
   moonClockView.setCare(mood, hungry, poop, sick, mealKey, pending, lastSweet, millis());
 }

@@ -80,6 +80,14 @@ public:
     moodSum_ = moodSum;
     moodMin_ = moodMin;
   }
+  // Evolution egg: before the form changes the pet turns into an egg at bedtime;
+  // touching it the next day makes it hatch in a puff of smoke.
+  bool egg() const { return egg_; }
+  int nextPet() const { return nextPet_; }
+  void setEgg(bool egg, int nextPet) {
+    egg_ = egg;
+    nextPet_ = static_cast<uint8_t>(nextPet < 0 || nextPet > 7 ? 0 : nextPet);
+  }
   // Stroking Clawd with a finger raises the mood (a few points per burst, then
   // slowly refilling). Returns true while the touch belongs to the stroking,
   // so the caller must not treat it as a swipe or a tap.
@@ -244,6 +252,11 @@ private:
   unsigned long petBudgetMs_ = 0;
   int8_t petOverride_ = -1;   // settings-page test: show this pet instead of the real one
   bool sleepPreview_ = false;
+  bool egg_ = false;           // turned into an egg, waiting to hatch
+  bool eggPreview_ = false;    // settings-page test
+  bool eggReady_ = false;      // daytime: a touch may hatch it
+  uint8_t nextPet_ = 0;        // the form it will hatch into
+  unsigned long hatchMs_ = 0;  // hatching animation start (0 = none)
   uint8_t petTestStep_ = 0;
   uint8_t shownPet() const { return petOverride_ >= 0 ? static_cast<uint8_t>(petOverride_) : petIdx_; }
   bool sleeping_ = false;  // 01:00-06:00: Clawd sleeps under a blanket and does not hop

@@ -654,11 +654,17 @@ constexpr unsigned long kCareSickAfterMs = 3600000UL;   // poop left for 1 h
 constexpr unsigned long kCareHungrySickMs = 7200000UL;  // unfed for 2 h
 }  // namespace
 
+static int32_t careRowY() {
+  const int32_t timeY = moonCenterY() + moonRadius() + 40;
+  return timeY - 27 - kCareButtonR - 6;
+}
+
 void MoonClockView::careButtonPos(int kind, int32_t& x, int32_t& y) const {
   switch (kind) {
-    case kCareFood: x = layoutX(106); y = layoutY(290); break;
-    case kCareMedicine: x = layoutX(285); y = layoutY(248); break;
-    default: x = layoutX(285); y = layoutY(304); break;
+    // Keep the buttons above the HH:MM band (its top is ~27 px above timeY).
+    case kCareFood: x = layoutX(106); y = careRowY(); break;
+    case kCareMedicine: x = layoutX(285); y = careRowY() - 2 * kCareButtonR - 6; break;
+    default: x = layoutX(285); y = careRowY(); break;
   }
 }
 
@@ -737,6 +743,16 @@ bool MoonClockView::clockTap(int32_t px, int32_t py, unsigned long now) {
 
 bool MoonClockView::petTouch(int32_t x, int32_t y, bool wasPressed, bool isPressed, unsigned long now) {
   if (!active_ || page_ != Page::Clock || editing_) {
+    petting_ = false;
+    return false;
+  }
+  if (wasPressed && hatchMs_ == 0 && ((egg_ && eggReady_) || eggPreview_)) {
+    hatchMs_ = now;  // touch the egg: it hatches in a puff of smoke
+    petting_ = false;
+    Serial.println("[care] hatch");
+    return true;
+  }
+  if (egg_ || eggPreview_) {
     petting_ = false;
     return false;
   }
@@ -855,25 +871,30 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
         static_cast<int64_t>(unixUtc) + static_cast<int64_t>(CLOCK_DISPLAY_UTC_OFFSET_MINUTES) * 60LL);
     gmtime_r(&localRaw, &local);
     daytime = local.tm_hour >= 7 && local.tm_hour < 22;
-    const int32_t period = static_cast<int32_t>(localRaw / 86400) / 3;
+    // The 3-day period ends at 22:00: the pet turns into an egg when it goes to bed.
+    const int32_t period = static_cast<int32_t>((localRaw + 7200) / 86400) / 3;
+    eggReady_ = local.tm_hour >= 6 && local.tm_hour < 22;
     if (petPeriod_ < 0) {
       petPeriod_ = period;  // first run: keep the current pet
       careDirty_ = true;
     } else if (period != petPeriod_) {
       const float avg = moodMin_ > 1.0f ? moodSum_ / moodMin_ : 50.0f;
       // 0 Clawd, 1 bunny, 2 blue bear, 3 sheep, 4 cream bear, 5 bat, 6 mushroom, 7 skull cat
+      uint8_t evolved;
       if (avg <= 15.0f) {
-        petIdx_ = 7;                                         // skull cat
+        evolved = 7;                                         // skull cat
       } else if (avg <= 30.0f) {
-        petIdx_ = static_cast<uint8_t>(5 + (period & 1));   // bat / mushroom
+        evolved = static_cast<uint8_t>(5 + (period & 1));   // bat / mushroom
       } else {
-        petIdx_ = static_cast<uint8_t>(period % 5);         // the cute ones in turn
+        // Clawd is home: even periods Clawd, odd periods a guest (bunny, robot, sheep, bear).
+        evolved = (period & 1) ? static_cast<uint8_t>(1 + ((period / 2) % 4)) : 0;
       }
-      Serial.printf("[care] evolve avgMood=%.1f -> pet %d\n", avg, petIdx_);
+      Serial.printf("[care] egg avgMood=%.1f -> next pet %d\n", avg, evolved);
+      nextPet_ = evolved;
+      egg_ = true;
       petPeriod_ = period;
       moodSum_ = 0.0f;
       moodMin_ = 0.0f;
-      medMs_ = now;  // sparkles
       careDirty_ = true;
     }
     const int32_t dayKey = local.tm_year * 400 + local.tm_yday;
@@ -1796,6 +1817,57 @@ void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
       const float p = static_cast<float>(el - kFlushSweepMs - kFlushHoldMs) / 450.0f;
       lift += (1.0f - p) * (1.0f - p) * 150.0f;  // drops back in from the top
     }
+  }
+
+  // Evolution egg (and the smoke while it hatches).
+  if (hatchMs_ != 0) {
+    const unsigned long el = now - hatchMs_;
+    if (el >= 500 && (egg_ || eggPreview_)) {
+      if (egg_) {
+        petIdx_ = nextPet_;
+        egg_ = false;
+        careDirty_ = true;
+      }
+      eggPreview_ = false;
+      medMs_ = now;  // sparkles
+    }
+    if (el >= 1100) hatchMs_ = 0;
+  }
+  const bool puffNow = hatchMs_ != 0 && now - hatchMs_ >= 500;
+  if (egg_ || eggPreview_ || puffNow) {
+    const int32_t ex = (hopMinX() + hopMaxX()) / 2;
+    const int32_t cxE = ex + kClawdWidth / 2;
+    charX_ = ex;
+    charTop_ = groundY - kClawdHeight;
+    charW_ = kClawdWidth;
+    charH_ = kClawdHeight;
+    canvas_.fillEllipse(cxE, groundY + 2, 22, 4, canvas_.color565(40, 42, 52));
+    if (puffNow) {
+      const uint8_t* pidx = kRobotIdx[2];
+      const uint16_t* ppal = kRobotPal[2];
+      for (int32_t row = 0; row < kClawdHeight; ++row) {
+        for (int32_t col = 0; col < kClawdWidth; ++col) {
+          const uint8_t ix = pidx[row * kClawdWidth + col];
+          if (ix != 0) canvas_.drawPixel(ex + col, groundY - kClawdHeight + row, ppal[ix]);
+        }
+      }
+    } else {
+      // The egg rocks gently; it shakes harder just before hatching.
+      const bool shaking = hatchMs_ != 0;
+      const float amp = shaking ? 3.0f : 1.5f;
+      const int32_t sway = static_cast<int32_t>(lroundf(sinf(static_cast<float>(now) * (shaking ? 0.06f : 0.004f)) * amp));
+      const int32_t ey = groundY - 21;
+      const int32_t exc = cxE + sway;
+      canvas_.fillEllipse(exc, ey, 15, 20, canvas_.color565(250, 240, 214));
+      canvas_.fillEllipse(exc, ey + 5, 15, 15, canvas_.color565(250, 240, 214));
+      canvas_.fillCircle(exc - 6, ey - 4, 3, canvas_.color565(150, 205, 175));
+      canvas_.fillCircle(exc + 5, ey + 2, 4, canvas_.color565(240, 170, 170));
+      canvas_.fillCircle(exc - 3, ey + 11, 3, canvas_.color565(160, 190, 235));
+      canvas_.fillCircle(exc + 4, ey - 10, 2, canvas_.color565(240, 200, 120));
+      canvas_.drawEllipse(exc, ey, 15, 20, canvas_.color565(150, 130, 100));
+      canvas_.fillEllipse(exc - 6, ey - 12, 3, 5, canvas_.color565(255, 255, 250));  // shine
+    }
+    return;
   }
 
   if (sleeping_) {
@@ -3032,14 +3104,19 @@ void MoonClockView::settingsTap(int32_t x, int32_t y, unsigned long now) {
     careTestStep(now);
   } else if (hitRect(kPetTestBox, x, y)) {
     // Preview: pets 0..9 one by one, then the sleeping pose, then back to the real pet.
-    petTestStep_ = (petTestStep_ + 1) % 10;
+    petTestStep_ = (petTestStep_ + 1) % 11;
     if (petTestStep_ <= 7) {
       petOverride_ = static_cast<int8_t>(petTestStep_);
       sleepPreview_ = false;
     } else if (petTestStep_ == 8) {
       sleepPreview_ = true;
+    } else if (petTestStep_ == 9) {
+      sleepPreview_ = false;
+      eggPreview_ = true;  // touch the egg to see the hatching
+      petOverride_ = -1;
     } else {
       sleepPreview_ = false;
+      eggPreview_ = false;
       petOverride_ = -1;
       petTestStep_ = 0;
     }
@@ -3189,6 +3266,8 @@ void MoonClockView::drawSettingsPage(unsigned long now) {
       snprintf(plabel, sizeof(plabel), "PET %d", petOverride_);
     } else if (sleepPreview_) {
       snprintf(plabel, sizeof(plabel), "SLEEP");
+    } else if (eggPreview_) {
+      snprintf(plabel, sizeof(plabel), "EGG");
     } else {
       snprintf(plabel, sizeof(plabel), "PET TEST");
     }
