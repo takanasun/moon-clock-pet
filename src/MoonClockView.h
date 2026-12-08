@@ -150,6 +150,13 @@ public:
     a.hour = static_cast<uint8_t>(m / 60);
     a.minute = static_cast<uint8_t>(m % 60);
   }
+  void setAlarmFromWeb(int day, uint16_t v) {
+    setAlarmPacked(day, v);
+    alarmDirty_ = true;
+  }
+  // Steps of the last 7 days (index 0 = six days ago); today's value comes from the step counter.
+  uint32_t weekSteps(int i) const { return (histValid_ & (1u << i)) ? hist7_[i] : 0; }
+  int weekTodayWeekday() const { return histTodayWd_; }
   bool takeAlarmDirty() { const bool d = alarmDirty_; alarmDirty_ = false; return d; }
   void alarmTick(unsigned long now, uint32_t unixUtc, bool timeValid);
   bool alarmRinging() const { return alarmRinging_; }

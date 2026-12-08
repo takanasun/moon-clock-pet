@@ -2373,13 +2373,13 @@ String wifiSetupUrl() {
   if (networkMode == NetworkMode::SoftAp) {
     String url = F("http://");
     url += WiFi.softAPIP().toString();
-    url += F("/wifi");
+    url += F("/home");
     return url;
   }
   if (WiFi.status() == WL_CONNECTED) {
     String url = F("http://");
     url += WiFi.localIP().toString();
-    url += F("/wifi");
+    url += F("/home");
     return url;
   }
   return String();
@@ -4309,6 +4309,12 @@ void handleMicTestRequest() {
 }
 
 // ---- Phone pet page (/pet): encyclopedia, souvenirs and mood graph ---------------------
+void handleHomePageRequest() {
+  addCorsHeaders();
+  httpServer.sendHeader("Cache-Control", "no-store");
+  httpServer.send_P(200, "text/html; charset=utf-8", kHomePageHtml);
+}
+
 void handlePetPageRequest() {
   addCorsHeaders();
   httpServer.sendHeader("Cache-Control", "no-store");
@@ -4349,6 +4355,20 @@ void handlePetApiRequest() {
   json += String(static_cast<unsigned long>(moonClockView.stepGoal()));
   json += F(",\"histEnd\":");
   json += String(static_cast<unsigned long>(moonClockView.moodHistLastUnix() + CLOCK_DISPLAY_UTC_OFFSET_MINUTES * 60));
+  json += F(",\"wd\":");
+  json += String(moonClockView.weekTodayWeekday());
+  json += F(",\"week\":[");
+  for (int i = 0; i < 7; ++i) {
+    if (i > 0) json += ',';
+    json += String(static_cast<unsigned long>(i == 6 ? (stepCounterController.todayValid() ? stepCounterController.todaySteps() : 0)
+                                                     : moonClockView.weekSteps(i)));
+  }
+  json += F("],\"alarms\":[");
+  for (int i = 0; i < 7; ++i) {
+    if (i > 0) json += ',';
+    json += String(static_cast<unsigned>(moonClockView.alarmPacked(i)));
+  }
+  json += F("]");
   json += F(",\"hist\":[");
   const int count = moonClockView.moodHistCount();
   const int head = moonClockView.moodHistHead();
@@ -4362,6 +4382,24 @@ void handlePetApiRequest() {
   addCorsHeaders();
   httpServer.sendHeader("Cache-Control", "no-store");
   httpServer.send(200, "application/json", json);
+}
+
+void handleAlarmSetRequest() {
+  if (!httpServer.hasArg("day") || !httpServer.hasArg("time")) {
+    sendJson(400, "{\"error\":\"day and time are required\"}");
+    return;
+  }
+  const int day = httpServer.arg("day").toInt();
+  const String time = httpServer.arg("time");
+  const int h = time.substring(0, 2).toInt();
+  const int mi = time.substring(3, 5).toInt();
+  if (day < 0 || day > 6 || h < 0 || h > 23 || mi < 0 || mi > 59) {
+    sendJson(400, "{\"error\":\"bad value\"}");
+    return;
+  }
+  const bool on = httpServer.arg("on") == "1";
+  moonClockView.setAlarmFromWeb(day, static_cast<uint16_t>((on ? 0x8000 : 0) | (h * 60 + mi)));
+  sendJson(200, "{\"ok\":true}");
 }
 
 void handlePetSpriteRequest() {
@@ -4428,9 +4466,12 @@ void startHttpServer() {
     httpServer.on("/wifi", HTTP_GET, []() {
       sendWifiPage();
     });
+    httpServer.on("/", HTTP_GET, handleHomePageRequest);
+    httpServer.on("/home", HTTP_GET, handleHomePageRequest);
     httpServer.on("/pet", HTTP_GET, handlePetPageRequest);
     httpServer.on("/api/pet", HTTP_GET, handlePetApiRequest);
     httpServer.on("/api/pet/sprite", HTTP_GET, handlePetSpriteRequest);
+    httpServer.on("/api/alarm", HTTP_POST, handleAlarmSetRequest);
     httpServer.on("/setup", HTTP_GET, []() {
       sendWifiPage();
     });
@@ -4835,17 +4876,17 @@ void drawRoundNetworkSettingsPage() {
     const String ip = WiFi.softAPIP().toString();
     drawRoundTextLine(126, String("SSID: ") + AP_SSID);
     drawRoundTextLine(150, String("IP: ") + ip);
-    drawRoundTextLine(174, String("Setup: http://") + ip + "/wifi");
+    drawRoundTextLine(174, String("Home: http://") + ip + "/home");
     drawRoundTextLine(198, String("Client: ") + (appClientConnected() ? "connected" : "waiting"));
     drawRoundButtonRow(260, 36, "Wi-Fi QR");
-    drawRoundButtonRow(312, 36, "Setup QR");
+    drawRoundButtonRow(312, 36, "Home QR");
   } else if (WiFi.status() == WL_CONNECTED) {
     const String ip = WiFi.localIP().toString();
     drawRoundTextLine(126, String("SSID: ") + wifiCredentials[currentWifiIndex].ssid);
     drawRoundTextLine(150, String("IP: ") + ip);
     drawRoundTextLine(174, String("WS: ws://") + ip + ":" + String(WS_PORT));
     drawRoundTextLine(198, String("USB: ") + (usbSerialClientConnected ? "connected" : "waiting"));
-    drawRoundButtonRow(288, 36, "Setup QR");
+    drawRoundButtonRow(288, 36, "Home QR");
   } else {
     drawRoundTextLine(126, String("SSID: ") + wifiCredentials[currentWifiIndex].ssid);
     drawRoundTextLine(150, "IP: not connected", M5.Display.color565(220, 170, 90));
@@ -5130,18 +5171,18 @@ void drawNetworkSettingsPage() {
     M5.Display.printf("SSID: %s\n", AP_SSID);
     M5.Display.printf("PASS: %s\n", AP_PASSWORD);
     M5.Display.printf("IP: %s\n", ip.c_str());
-    M5.Display.printf("Setup: http://%s/wifi\n", ip.c_str());
+    M5.Display.printf("Home: http://%s/home\n", ip.c_str());
     M5.Display.printf("WS: ws://%s:%d%s\n", ip.c_str(), WS_PORT, WS_PATH);
     M5.Display.printf("Stations: %d\n", WiFi.softAPgetStationNum());
     drawButton(12, 154, 136, 30, "Wi-Fi QR");
-    drawButton(172, 154, 136, 30, "Setup QR");
+    drawButton(172, 154, 136, 30, "Home QR");
   } else if (WiFi.status() == WL_CONNECTED) {
     const String ip = WiFi.localIP().toString();
     M5.Display.printf("SSID: %s\n", wifiCredentials[currentWifiIndex].ssid.c_str());
     M5.Display.printf("IP: %s\n", ip.c_str());
     M5.Display.printf("WS: ws://%s:%d%s\n", ip.c_str(), WS_PORT, WS_PATH);
-    M5.Display.printf("Setup: http://%s/wifi\n", ip.c_str());
-    drawButton(172, 154, 136, 30, "Setup QR");
+    M5.Display.printf("Home: http://%s/home\n", ip.c_str());
+    drawButton(172, 154, 136, 30, "Home QR");
   } else {
     M5.Display.printf("SSID: %s\n", wifiCredentials[currentWifiIndex].ssid.c_str());
     M5.Display.println("IP: not connected");
@@ -5172,7 +5213,7 @@ void drawNetworkQrScreen() {
   M5.Display.setTextSize(2);
   M5.Display.setCursor(12, 12);
 #endif
-  M5.Display.println(isWifiQr ? "Wi-Fi QR" : "Setup QR");
+  M5.Display.println(isWifiQr ? "Wi-Fi QR" : "Home QR");
 
   if (!encoded) {
     M5.Display.setTextSize(1);
@@ -5491,7 +5532,7 @@ void drawSmallNetworkSettingsPage() {
     const String ip = WiFi.softAPIP().toString();
     drawSmallTextLine(47, String("SSID: ") + AP_SSID);
     drawSmallTextLine(63, String("IP: ") + ip);
-    drawSmallTextLine(79, String("Setup: ") + ip + "/wifi");
+    drawSmallTextLine(79, String("Home: ") + ip + "/home");
     drawSmallTextLine(95, String("Pass: ") + AP_PASSWORD);
   } else if (WiFi.status() == WL_CONNECTED) {
     const String ip = WiFi.localIP().toString();

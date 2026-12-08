@@ -14,7 +14,7 @@ The Claude Code mascot "Clawd" hops on the moon, and how well you care for it sh
 - **Alarm**: a time and ON/OFF setting for each day, Sunday to Saturday. The pet hops to wake you up, and there is a 5-minute snooze.
 - **Seasonal events**: greetings and decorations for New Year, Setsubun, Valentine's Day, Hinamatsuri, Children's Day, Tanabata, moon viewing, Halloween, Christmas, and New Year's Eve.
 - **Outings**: walking sends the pet out, and it comes back with a souvenir (12 kinds).
-- **Phone page**: while the device is on Wi-Fi, open `http://(device IP)/pet` in a browser to see the encyclopedia, souvenirs, and a 7-day mood graph.
+- **Phone page**: while the device is on Wi-Fi, use the "Home QR" on the info screen or open `http://(device IP)/home` to reach the Wi-Fi setup, the encyclopedia and souvenirs, 7-day mood and step graphs, and the alarm settings.
 - **Mini games**: rock-paper-scissors with a "look that way" round, and a timing jump. Winning raises the mood.
 - **Quiet nights**: from 22:00 to 7:00 no new poop, hunger, or sickness appears.
 - **Power saving**: the screen turns off after 20 seconds (not while charging) and wakes when you pick the device up and hold it level.
