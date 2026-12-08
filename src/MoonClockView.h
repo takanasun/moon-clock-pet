@@ -303,7 +303,10 @@ private:
   int gJScore_ = 0, gJBest_ = 0;
   float gJObsX_ = 0.0f;
   bool gJObsScored_ = false;
-  unsigned long gJLastMs_ = 0, gJJumpMs_ = 0;
+  unsigned long gJLastMs_ = 0;
+  float gJY_ = 0.0f, gJVy_ = 0.0f;  // jump height (px) and speed
+  uint8_t gJJumps_ = 0;             // 0 on the ground, up to 2 (double jump)
+  float liftOverride_ = -1.0f;      // game: draw the pet at exactly this height
   float gameBudget_ = 6.0f;
   unsigned long gameBudgetMs_ = 0;
   uint32_t goalSteps_ = 6000;

@@ -15,7 +15,7 @@ It is forked from Corvelis/stackchan-pet-fw.
 - **Alarm**: time and ON/OFF per day, Sunday to Saturday. While it rings the pet hops and says "wake up". SNOOZE on screen or button A rings again in 5 minutes; STOP or button B stops it.
 - **Mini games**: play them from the games page.
   - Rock-paper-scissors with a "look that way" round: pick the direction to point at (or look toward). A win gives +4 mood.
-  - Timing jump: tap to jump over posts coming from the right. +1 mood per 3 jumps (up to +5).
+  - Timing jump: tap to jump over posts coming from the right; tap again in the air for a double jump. +1 mood per 3 jumps (up to +5).
   - Mood from games is capped and refills by 1 every 5 minutes.
 - **Other**: the screen turns off after 20 seconds (not while charging) and wakes when picked up and held level. The Japanese font is reduced to hiragana and katakana (kanji are not drawn).
 

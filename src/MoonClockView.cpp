@@ -1869,6 +1869,7 @@ void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
     heightPx = 0.0f;  // a car drives in a straight line, it does not jump
   }
   float lift = 4.0f * heightPx * hopProgress * (1.0f - hopProgress);
+  if (liftOverride_ >= 0.0f) lift = liftOverride_;
   const int32_t wobble =
       dizzy ? static_cast<int32_t>(lroundf(sinf(static_cast<float>(now) * 0.02f) * 4.0f)) : 0;
   x += wobble;
@@ -3165,12 +3166,14 @@ void MoonClockView::drawPageDots(int32_t y) {
 namespace {
 const HitBox kGameBtnA = {83, 126, 220, 50};
 const HitBox kGameBtnB = {83, 196, 220, 50};
-const HitBox kGameBack = {150, 324, 86, 30};
-const HitBox kHandBox[3] = {{53, 270, 80, 44}, {153, 270, 80, 44}, {253, 270, 80, 44}};
-const HitBox kDirBox[4] = {{163, 214, 60, 40}, {163, 312, 60, 40}, {93, 262, 60, 40}, {233, 262, 60, 40}};  // up down left right
+const HitBox kGameBack = {52, 56, 84, 30};  // top left, away from the pad
+const HitBox kHandBox[3] = {{46, 262, 86, 50}, {150, 262, 86, 50}, {254, 262, 86, 50}};
+const HitBox kDirBox[4] = {{150, 206, 86, 46}, {150, 310, 86, 46}, {60, 258, 86, 46}, {240, 258, 86, 46}};  // up down left right
 const char* const kHandName[3] = {"グー", "チョキ", "パー"};
 const char* const kDirName[4] = {"うえ", "した", "ひだり", "みぎ"};
-constexpr unsigned long kJumpMs = 650;
+constexpr float kJumpV0 = 470.0f;    // px/s
+constexpr float kJumpV1 = 430.0f;    // second jump in the air
+constexpr float kJumpGravity = 1250.0f;
 }  // namespace
 
 void MoonClockView::awardGameMood(float points) {
@@ -3208,9 +3211,12 @@ void MoonClockView::gamesTap(int32_t x, int32_t y, unsigned long now) {
       for (int i = 0; i < 3; ++i) {
         if (hitRect(kHandBox[i], x, y)) {
           gUserHand_ = static_cast<int8_t>(i);
-          gPetHand_ = static_cast<int8_t>(random(3));
-          const int d = (gPetHand_ - gUserHand_ + 3) % 3;
-          gJankenRes_ = d == 0 ? 0 : (d == 1 ? 1 : -1);  // rock beats scissors beats paper beats rock
+          // The pet is kind: you win half of the time, draw a quarter, lose a quarter.
+          const long r = random(100);
+          gJankenRes_ = r < 50 ? 1 : (r < 75 ? 0 : -1);
+          // rock(0) beats scissors(1) beats paper(2) beats rock
+          gPetHand_ = static_cast<int8_t>(gJankenRes_ > 0 ? (gUserHand_ + 1) % 3
+                                                         : (gJankenRes_ == 0 ? gUserHand_ : (gUserHand_ + 2) % 3));
           gPhase_ = 1;
           gStateMs_ = now;
           return;
@@ -3220,7 +3226,9 @@ void MoonClockView::gamesTap(int32_t x, int32_t y, unsigned long now) {
       for (int i = 0; i < 4; ++i) {
         if (hitRect(kDirBox[i], x, y)) {
           gUserDir_ = static_cast<int8_t>(i);
-          gPetDir_ = static_cast<int8_t>(random(4));
+          // You point: the pet looks your way 40% of the time. The pet points: it matches your look only 20%.
+          const bool same = random(100) < (gJankenRes_ > 0 ? 40 : 20);
+          gPetDir_ = same ? gUserDir_ : static_cast<int8_t>((gUserDir_ + 1 + random(3)) % 4);
           gPhase_ = 3;
           gStateMs_ = now;
           return;
@@ -3235,9 +3243,12 @@ void MoonClockView::gamesTap(int32_t x, int32_t y, unsigned long now) {
       gJObsX_ = static_cast<float>(M5.Display.width()) + 20.0f;
       gJObsScored_ = false;
       gJLastMs_ = now;
-      gJJumpMs_ = 0;
-    } else if (gJPhase_ == 1 && (gJJumpMs_ == 0 || now - gJJumpMs_ > kJumpMs)) {
-      gJJumpMs_ = now;
+      gJY_ = 0.0f;
+      gJVy_ = 0.0f;
+      gJJumps_ = 0;
+    } else if (gJPhase_ == 1 && gJJumps_ < 2) {
+      gJVy_ = gJJumps_ == 0 ? kJumpV0 : kJumpV1;  // a second tap in the air jumps again
+      ++gJJumps_;
     }
   }
 }
@@ -3363,18 +3374,23 @@ void MoonClockView::drawGamesPage(unsigned long now) {
   if (gJPhase_ == 1) {
     const float dt = static_cast<float>(now - gJLastMs_) / 1000.0f;
     gJLastMs_ = now;
-    const float speed = 150.0f + 14.0f * static_cast<float>(gJScore_);
-    gJObsX_ -= (speed > 330.0f ? 330.0f : speed) * dt;
-    float lift = 0.0f;
-    if (gJJumpMs_ != 0 && now - gJJumpMs_ < kJumpMs) {
-      const float p = static_cast<float>(now - gJJumpMs_) / static_cast<float>(kJumpMs);
-      lift = 4.0f * 40.0f * p * (1.0f - p);
+    const float speed = 120.0f + 8.0f * static_cast<float>(gJScore_);
+    gJObsX_ -= (speed > 250.0f ? 250.0f : speed) * dt;
+    if (gJJumps_ > 0) {
+      gJY_ += gJVy_ * dt;
+      gJVy_ -= kJumpGravity * dt;
+      if (gJY_ <= 0.0f) {
+        gJY_ = 0.0f;
+        gJVy_ = 0.0f;
+        gJJumps_ = 0;
+      }
     }
+    const float lift = gJY_;
     if (gJObsX_ < petCx - 40 && !gJObsScored_) {
       gJObsScored_ = true;
       ++gJScore_;
     }
-    if (gJObsX_ > petCx - 14 && gJObsX_ < petCx + 14 && lift < 10.0f) {
+    if (gJObsX_ > petCx - 9 && gJObsX_ < petCx + 9 && lift < 14.0f) {
       gJPhase_ = 2;
       gStateMs_ = now;
       if (gJScore_ > gJBest_) gJBest_ = gJScore_;
@@ -3386,9 +3402,9 @@ void MoonClockView::drawGamesPage(unsigned long now) {
       gJObsScored_ = false;
     }
   }
-  float hp = 0.0f;
-  if (gJJumpMs_ != 0 && now - gJJumpMs_ < kJumpMs) hp = static_cast<float>(now - gJJumpMs_) / static_cast<float>(kJumpMs);
-  drawPet(groundY, hp);
+  liftOverride_ = gJY_;
+  drawPet(groundY, gJY_ > 2.0f ? 0.5f : 0.0f);
+  liftOverride_ = -1.0f;
   // Ground and the post.
   canvas_.drawFastHLine(layoutX(40), groundY + 6, layoutX(346) - layoutX(40), canvas_.color565(90, 98, 120));
   if (gJPhase_ != 0) {
