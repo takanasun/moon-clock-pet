@@ -1,3 +1,4 @@
+#include "MoonClockJaFont.h"
 #include "FaceController.h"
 
 #include "Utf8Utils.h"
@@ -279,6 +280,9 @@ void FaceController::restartSpeakingAnimation() {
 }
 
 void FaceController::showFace(const char* name) {
+  if (!enabled_) {
+    return;
+  }
 #if FACE_DIAG_LOG_ENABLED
   logSpeakingInterference("showFace", name ? name[0] : 0);
   if (state_ == ChanState::Speaking) {
@@ -462,6 +466,9 @@ void FaceController::setPhotoMasterFaceMode(bool enabled) {
 }
 
 void FaceController::setPetFaceMode(bool enabled) {
+  if (enabled && !enabled_) {
+    return;
+  }
   if (enabled && faceAssetStatus_.mode != FaceAssetMode::Classic &&
       !faceAssetModeUsesAnimation(faceAssetStatus_.mode)) {
     return;
@@ -495,6 +502,9 @@ void FaceController::setPetFaceMode(bool enabled) {
 
 #if STACKCHAN_PET_ANIMATION_ENABLED
 void FaceController::setPetFaceMode(bool enabled, unsigned long now, bool animate, bool longPetting) {
+  if (enabled && !enabled_) {
+    return;
+  }
   if (enabled && !faceAssetModeUsesAnimation(faceAssetStatus_.mode)) {
     return;
   }
@@ -560,6 +570,9 @@ void FaceController::setPetAnimationTouchFrame(uint8_t frame, unsigned long now)
 #endif
 
 void FaceController::setShakeFaceMode(bool enabled) {
+  if (enabled && !enabled_) {
+    return;
+  }
   if (enabled && faceAssetStatus_.mode != FaceAssetMode::Classic &&
       !faceAssetModeUsesAnimation(faceAssetStatus_.mode)) {
     return;
@@ -726,6 +739,9 @@ void FaceController::setGuruguruFaceDirection(uint8_t direction) {
 
 #if STACKCHAN_GURUGURU_FACE_ENABLED
 bool FaceController::startGuruguruDizzyAnimation(bool reverse, unsigned long now) {
+  if (!enabled_) {
+    return false;
+  }
   if (!faceAssetModeUsesAnimation(faceAssetStatus_.mode) ||
       !enabled_ || !guruguruFaceMode_ || state_ != ChanState::Idle) {
     return false;
@@ -2352,6 +2368,9 @@ void FaceController::drawEmergencyFace() {
 }
 
 void FaceController::showBaseFace() {
+  if (!enabled_) {
+    return;  // another screen (e.g. the moon clock) owns the display
+  }
 #if STACKCHAN_CLASSIC_FACE_ENABLED
   classicFaceDirty_ = true;
   drawClassicFace();
@@ -2435,6 +2454,9 @@ void FaceController::showBaseFace() {
 }
 
 void FaceController::drawFace(const char* path, bool drawOverlays) {
+  if (!enabled_) {
+    return;
+  }
 #if STACKCHAN_CLASSIC_FACE_ENABLED
   (void)path;
   (void)drawOverlays;
@@ -3760,21 +3782,21 @@ bool FaceController::rebuildSpeechBubbleCanvas(const char* text) {
   }
 
 #if STACKCHAN_SMALL_DISPLAY
-  speechBubbleCanvas_.setFont(&fonts::efontJA_12);
+  speechBubbleCanvas_.setFont(&kJaFont12);
   const float textScale = 1.0f;
   const int32_t paddingX = 6;
   const int32_t paddingY = 4;
   const uint8_t deviceMaxLines = 2;
   const int32_t radius = 7;
 #elif STACKCHAN_ROUND_DISPLAY
-  speechBubbleCanvas_.setFont(&fonts::efontJA_12);
+  speechBubbleCanvas_.setFont(&kJaFont12);
   const float textScale = 1.75f;
   const int32_t paddingX = 12;
   const int32_t paddingY = 6;
   const uint8_t deviceMaxLines = 3;
   const int32_t radius = 16;
 #else
-  speechBubbleCanvas_.setFont(&fonts::efontJA_16);
+  speechBubbleCanvas_.setFont(&kJaFont16);
   const float textScale = 1.0f;
   const int32_t paddingX = 10;
   const int32_t paddingY = 6;

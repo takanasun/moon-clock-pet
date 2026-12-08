@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 
+#include "MoonClockJaFont.h"
 #include "config.h"
 
 #if STACKCHAN_HAS_STACKCHAN_BSP
@@ -29,6 +30,7 @@
 #include "AudioController.h"
 #include "CameraManager.h"
 #include "FaceController.h"
+#include "MoonClockView.h"
 #include "MotionController.h"
 #include "PhoneCameraRemoteController.h"
 #include "SpeechBubbleController.h"
@@ -42,6 +44,7 @@
 namespace Usb = UsbSerialProtocol;
 
 FaceController faceController;
+MoonClockView moonClockView;
 MotionController motionController;
 WebSocketServerController wsServer;
 AudioController audioController;
@@ -132,6 +135,7 @@ VoicePerfStats voicePerfStats;
 portMUX_TYPE voicePerfMux = portMUX_INITIALIZER_UNLOCKED;
 bool vadActive = false;
 bool infoScreenVisible = false;
+unsigned long infoScreenLastActivityMs = 0;
 bool streetPassProfileVisible = false;
 uint8_t streetPassHistoryPage = 0;
 uint8_t stepHistoryPage = 0;
@@ -371,7 +375,7 @@ constexpr unsigned long STREETPASS_CONNECT_PREPARE_MS = 300;
 constexpr unsigned long STREETPASS_GATT_SETTLE_MS = 1000;
 constexpr unsigned long STREETPASS_FORCE_PASSIVE_GRACE_MS = 5000;
 constexpr unsigned long STREETPASS_NTP_RETRY_MS = 10000;
-constexpr unsigned long STREETPASS_NTP_REFRESH_MS = 6UL * 60UL * 60UL * 1000UL;
+constexpr unsigned long STREETPASS_NTP_REFRESH_MS = 24UL * 60UL * 60UL * 1000UL;  // once a day
 constexpr uint32_t STREETPASS_VALID_UNIX_MIN = 1700000000UL;
 constexpr unsigned long CAMERA_BUTTON_COOLDOWN_MS = 2000;
 constexpr unsigned long CAMERA_BUTTON_RESPONSE_TIMEOUT_MS = 30000;
@@ -2766,7 +2770,7 @@ void setDisplayOn(bool on) {
     return;
   }
   displayOn = on;
-  faceController.setEnabled(on && !infoScreenVisible);
+  faceController.setEnabled(on && !infoScreenVisible && !moonClockView.active());
 #if STACKCHAN_GURUGURU_FACE_ENABLED
   updateGuruguruFaceAvailability(millis());
 #endif
@@ -3300,6 +3304,13 @@ void updateShake(unsigned long now) {
   if (strongShake) {
     ++shakeStrongSamples;
     if (shakeStrongSamples >= requiredSamples) {
+      if (moonClockView.active()) {
+        // On the clock screen a shake makes Clawd dizzy.
+        lastShakeTriggerMs = now;
+        shakeStrongSamples = 0;
+        moonClockView.triggerDizzy(now);
+        return;
+      }
 #if STACKCHAN_IMU_PETTING
       Serial.printf("[pet] imu detected acc=%.2f gyro=%.2f\n", shakeAcc, gyroMag);
       lastShakeTriggerMs = now;
@@ -4525,7 +4536,7 @@ void drawUtf8Clipped(int32_t x, int32_t y, int32_t w, int32_t h, const String& t
   displayText.replace("\r", " ");
   displayText.replace("\n", " ");
   displayText.replace("\t", " ");
-  M5.Display.setFont(&fonts::efontJA_12);
+  M5.Display.setFont(&kJaFont12);
   M5.Display.setTextDatum(top_left);
   M5.Display.setTextSize(1);
   M5.Display.setTextColor(color, background);
@@ -5613,7 +5624,10 @@ void setInfoScreenVisible(bool visible) {
     settingsPage = SettingsPage::Network;
   }
 #endif
-  faceController.setEnabled(displayOn && !visible);
+  faceController.setEnabled(displayOn && !visible && !moonClockView.active());
+  if (visible) {
+    infoScreenLastActivityMs = millis();
+  }
 #if STACKCHAN_GURUGURU_FACE_ENABLED
   updateGuruguruFaceAvailability(millis());
 #endif
@@ -6596,7 +6610,358 @@ void handleStateCommand(const char* value) {
 #endif
 }
 
+// Moon dial clock replaces the face while active. FaceController is disabled
+// so it cannot paint over the moon; re-enabling restores the base face.
+// The chosen mode is saved so it survives reboots (opening the USB serial
+// port can reset the device). Automatic exits (speech) do not change it.
+bool loadMoonClockPreference() {
+  Preferences moonPrefs;
+  moonPrefs.begin("moon", true);
+  const bool on = moonPrefs.getBool("on", false);
+  moonPrefs.end();
+  return on;
+}
+
+void saveMoonClockPreference(bool on) {
+  Preferences moonPrefs;
+  moonPrefs.begin("moon", false);
+  moonPrefs.putBool("on", on);
+  moonPrefs.end();
+}
+
+void saveMoonBody(float excessKcal, uint32_t lastSteps) {
+  Preferences moonPrefs;
+  moonPrefs.begin("moon", false);
+  moonPrefs.putFloat("kcal", excessKcal);
+  moonPrefs.putUInt("lstep", lastSteps);
+  moonPrefs.putBool("hstep", true);
+  moonPrefs.end();
+}
+
+void loadMoonBody() {
+  Preferences moonPrefs;
+  moonPrefs.begin("moon", true);
+  const float kcal = moonPrefs.getFloat("kcal", 0.0f);
+  const uint32_t lastSteps = moonPrefs.getUInt("lstep", 0);
+  const bool has = moonPrefs.getBool("hstep", false);
+  const uint8_t version = moonPrefs.getUChar("bver", 0);
+  moonPrefs.end();
+  if (version < 2) {
+    // One-time reset so Clawd starts slim (version 2).
+    moonClockView.setBody(0.0f, lastSteps);
+    if (!has) {
+      // Keep the step baseline unset so setSteps adopts the current count.
+    }
+    Preferences w;
+    w.begin("moon", false);
+    w.putFloat("kcal", 0.0f);
+    w.putUChar("bver", 2);
+    w.end();
+    return;
+  }
+  if (has) {
+    moonClockView.setBody(kcal, lastSteps);
+  }
+}
+
+void saveMoonCare() {
+  Preferences p;
+  p.begin("moon", false);
+  p.putFloat("mood", moonClockView.mood());
+  p.putBool("hung", moonClockView.careHungry());
+  p.putUChar("poop", static_cast<uint8_t>(moonClockView.carePoop()));
+  p.putBool("sick", moonClockView.careSick());
+  p.putInt("mkey", moonClockView.careMealKey());
+  p.putBool("pdue", moonClockView.carePoopPending());
+  p.putUInt("swt", moonClockView.lastSweetUnix());
+  p.putUChar("pet", static_cast<uint8_t>(moonClockView.petIndex()));
+  p.putInt("pper", moonClockView.petPeriod());
+  p.putFloat("msum", moonClockView.moodSum());
+  p.putFloat("mmin", moonClockView.moodMinutes());
+  p.end();
+}
+
+void loadMoonCare() {
+  Preferences p;
+  p.begin("moon", true);
+  const float mood = p.getFloat("mood", 50.0f);
+  const bool hungry = p.getBool("hung", false);
+  const int poop = p.getUChar("poop", 0);
+  const bool sick = p.getBool("sick", false);
+  const int32_t mealKey = p.getInt("mkey", -1);
+  const bool pending = p.getBool("pdue", false);
+  const uint32_t lastSweet = p.getUInt("swt", 0);
+  int petIdx = p.getUChar("pet", 0);
+  // The bug and cactus pets were removed: map old saved numbers to the new list.
+  if (petIdx == 5 || petIdx == 9) petIdx = 0;
+  else if (petIdx >= 6) petIdx -= 1;
+  const int32_t petPeriod = p.getInt("pper", -1);
+  const float moodSum = p.getFloat("msum", 0.0f);
+  const float moodMin = p.getFloat("mmin", 0.0f);
+  p.end();
+  moonClockView.setPet(petIdx, petPeriod, moodSum, moodMin);
+  moonClockView.setCare(mood, hungry, poop, sick, mealKey, pending, lastSweet, millis());
+}
+
+void saveMoonAlarms() {
+  Preferences p;
+  p.begin("moon", false);
+  for (int i = 0; i < 7; ++i) {
+    char key[8];
+    snprintf(key, sizeof(key), "al%d", i);
+    p.putUShort(key, moonClockView.alarmPacked(i));
+  }
+  p.end();
+}
+
+void loadMoonAlarms() {
+  Preferences p;
+  p.begin("moon", true);
+  for (int i = 0; i < 7; ++i) {
+    char key[8];
+    snprintf(key, sizeof(key), "al%d", i);
+    moonClockView.setAlarmPacked(i, p.getUShort(key, 7 * 60));  // default 07:00, off
+  }
+  p.end();
+}
+
+void setMoonClockMode(bool on, bool persist = true) {
+  if (persist) {
+    saveMoonClockPreference(on);
+  }
+  if (moonClockView.active() == on) {
+    return;
+  }
+  moonClockView.setActive(on, millis());
+  faceController.setEnabled(!on && displayOn && !infoScreenVisible);
+}
+
+void applyTimeEditResult(unsigned long now);
+void updateMoonClockFrame(unsigned long now) {
+  // Battery is read about once a second; the view redraws far more often.
+  static unsigned long lastBatteryReadMs = 0;
+  static int batteryLevel = -1;
+  static bool charging = false;
+  if (lastBatteryReadMs == 0 || now - lastBatteryReadMs >= 1000) {
+    lastBatteryReadMs = now;
+    batteryLevel = M5.Power.getBatteryLevel();
+    charging = externalPowerPresent();
+  }
+  const uint32_t unixUtc = streetPassController.estimatedUnix(now);
+  moonClockView.setSteps(stepCounterController.todaySteps(), stepCounterController.todayValid());
+  {
+    // Wi-Fi status for the settings page, refreshed once a second.
+    static unsigned long lastNetInfoMs = 0;
+    if (lastNetInfoMs == 0 || now - lastNetInfoMs >= 1000) {
+      lastNetInfoMs = now;
+      if (networkMode == NetworkMode::SoftAp) {
+        moonClockView.setNetworkInfo((String("AP: ") + AP_SSID).c_str(),
+                                     WiFi.softAPIP().toString().c_str());
+      } else if (WiFi.status() == WL_CONNECTED) {
+        moonClockView.setNetworkInfo((String("Wi-Fi: ") + WiFi.SSID()).c_str(),
+                                     WiFi.localIP().toString().c_str());
+      } else {
+        moonClockView.setNetworkInfo("Wi-Fi: not connected", "");
+      }
+    }
+  }
+  moonClockView.setImu(sharedImuSample.data.accel.x, sharedImuSample.data.accel.y,
+                       sharedImuSample.data.accel.z, sharedImuSample.valid);
+  moonClockView.update(now, unixUtc, validStreetPassUnix(unixUtc), batteryLevel, charging);
+  applyTimeEditResult(now);
+  // Persist Clawd's calorie balance at most every 10 s.
+  static unsigned long lastBodySaveMs = 0;
+  if (moonClockView.takePomodoroDirty()) {
+    Preferences moonPrefs;
+    moonPrefs.begin("moon", false);
+    moonPrefs.putUChar("pf", moonClockView.pomodoroMinutes(0));
+    moonPrefs.putUChar("ps", moonClockView.pomodoroMinutes(1));
+    moonPrefs.putUChar("pl", moonClockView.pomodoroMinutes(2));
+    moonPrefs.end();
+  }
+  if (now - lastBodySaveMs >= 10000UL && moonClockView.takeBodyDirty()) {
+    lastBodySaveMs = now;
+    saveMoonBody(moonClockView.excessKcal(), moonClockView.lastSteps());
+  }
+}
+
+// ---- Look-to-wake -----------------------------------------------------------
+// Turns the display on when the device is brought to a roughly horizontal,
+// screen-up pose, like a watch. Following the approach in
+// https://zenn.dev/jigjp_engineer/articles/m5stack-stopwatch-watch :
+//  - the pose must be settled (still) for a moment, and
+//  - it must differ by >= 25 degrees from a still pose 0.2-2.5 s earlier,
+//    so a device simply lying flat (or a posture that was already flat) does
+//    not light up.
+// Axes are the raw sensor axes: z > 0 is screen up.
+constexpr float kLookWakeMinZ = 0.80f;           // within ~37 deg of flat
+constexpr float kLookWakeLeaveZ = 0.55f;         // below this: no longer flat
+constexpr float kLookWakeRaiseMinDeg = 25.0f;
+constexpr uint8_t kLookWakeSettledSamples = 6;   // ~120 ms at 20 ms sampling
+constexpr unsigned long kLookWakeMinOnMs = 3000;
+constexpr unsigned long kLookWakeOffDelayMs = 3000;
+constexpr unsigned long kLookIdleOffMs = 20000;  // screen off after 20 s without interaction, even when flat (not while charging)
+
+struct LookPose {
+  float x;
+  float y;
+  float z;
+  unsigned long ms;
+  bool still;
+};
+constexpr int kLookHistorySize = 32;  // 100 ms steps, ~3 s
+LookPose lookHistory[kLookHistorySize];
+int lookHistoryCount = 0;
+int lookHistoryNext = 0;
+unsigned long lookLastPushMs = 0;
+float lookPrevX = 0.0f;
+float lookPrevY = 0.0f;
+float lookPrevZ = 0.0f;
+bool lookPrevValid = false;
+uint8_t lookSettledCount = 0;
+unsigned long lookNotFlatSinceMs = 0;
+bool lookWakeOwned = false;  // display was turned on by this feature
+unsigned long lookWakeOnMs = 0;
+unsigned long lookMotionMs = 0;  // last big movement while the display was off (a pick-up)
+unsigned long lookActiveMs = 0;
+bool lookWasOn = false;
+
+void updateLookWake(unsigned long now) {
+  if (!sharedImuSample.valid || !sharedImuSample.updated) {
+    return;
+  }
+  const m5::imu_data_t& imu = sharedImuSample.data;
+  const float mag = sqrtf(imu.accel.x * imu.accel.x + imu.accel.y * imu.accel.y +
+                          imu.accel.z * imu.accel.z);
+  if (mag < 0.5f) {
+    return;
+  }
+  const float x = imu.accel.x / mag;
+  const float y = imu.accel.y / mag;
+  const float z = imu.accel.z / mag;
+  const float delta = lookPrevValid
+                          ? fabsf(x - lookPrevX) + fabsf(y - lookPrevY) + fabsf(z - lookPrevZ)
+                          : 1.0f;
+  lookPrevX = x;
+  lookPrevY = y;
+  lookPrevZ = z;
+  lookPrevValid = true;
+  const bool still = fabsf(mag - 1.0f) < 0.08f && delta < 0.05f;
+
+  if (now - lookLastPushMs >= 100) {
+    lookLastPushMs = now;
+    lookHistory[lookHistoryNext] = {x, y, z, now, still};
+    lookHistoryNext = (lookHistoryNext + 1) % kLookHistorySize;
+    if (lookHistoryCount < kLookHistorySize) {
+      ++lookHistoryCount;
+    }
+  }
+
+  const bool flat = z >= kLookWakeMinZ;
+  if (flat && still) {
+    if (lookSettledCount < 255) {
+      ++lookSettledCount;
+    }
+  } else {
+    lookSettledCount = 0;
+  }
+  if (z >= kLookWakeLeaveZ) {
+    lookNotFlatSinceMs = 0;
+  } else if (lookNotFlatSinceMs == 0) {
+    lookNotFlatSinceMs = now;
+  }
+
+  if (!displayOn && delta >= 0.12f) {
+    lookMotionMs = now;
+  }
+  if (!displayOn) {
+    lookWasOn = false;
+    lookWakeOwned = false;
+    if (lookSettledCount >= kLookWakeSettledSamples) {
+      float best = -1.0f;
+      for (int i = 0; i < lookHistoryCount; ++i) {
+        const LookPose& h = lookHistory[i];
+        const unsigned long age = now - h.ms;
+        if (age < 200 || age > 2500 || !h.still) {
+          continue;
+        }
+        float dot = h.x * x + h.y * y + h.z * z;
+        dot = dot > 1.0f ? 1.0f : (dot < -1.0f ? -1.0f : dot);
+        const float deg = acosf(dot) * 57.29578f;
+        if (deg > best) {
+          best = deg;
+        }
+      }
+      // Picked up and carried level: no raise angle, but there was movement just before.
+      const bool pickedUp = lookMotionMs != 0 && now - lookMotionMs <= 2500;
+      if (best >= kLookWakeRaiseMinDeg || pickedUp) {
+        Serial.printf("[look] wake z=%.2f raise=%.0fdeg pickup=%d\n", z, best, pickedUp ? 1 : 0);
+        lookMotionMs = 0;
+        lookSettledCount = 0;
+        lookHistoryCount = 0;
+        setDisplayOn(true);
+        lookWakeOwned = true;
+        lookWakeOnMs = now;
+      }
+    }
+    return;
+  }
+
+  if (!lookWasOn) {
+    lookWasOn = true;
+    lookActiveMs = now;
+    lookMotionMs = 0;
+  }
+  // Display is on. If we turned it on, turn it off again once the device is
+  // no longer flat, unless the user took over or it is charging on a stand.
+  // Applies whether the display was woken by this feature or by hand: once the
+  // device is not flat for 3 s the screen goes off. Touch, buttons and the time
+  // editor keep it on.
+  if (M5.BtnA.isPressed() || M5.BtnB.isPressed() || M5.BtnPWR.isPressed() ||
+      M5.Touch.getCount() > 0 || moonClockView.timeEditing() || moonClockView.keepAwake()) {
+    lookActiveMs = now;
+    if (lookNotFlatSinceMs != 0) {
+      lookNotFlatSinceMs = now;
+    }
+    return;
+  }
+  if (static_cast<long>(now - lookActiveMs) >= static_cast<long>(kLookIdleOffMs) &&
+      !externalPowerPresent()) {
+    Serial.println("[look] idle sleep");
+    lookWakeOwned = false;
+    setDisplayOn(false);
+    return;
+  }
+  if (now - lookWakeOnMs >= kLookWakeMinOnMs && lookNotFlatSinceMs != 0 &&
+      now - lookNotFlatSinceMs >= kLookWakeOffDelayMs && !externalPowerPresent()) {
+    Serial.printf("[look] sleep z=%.2f\n", z);
+    lookWakeOwned = false;
+    setDisplayOn(false);
+  }
+}
+
 void handleFaceModeCommand(const char* value) {
+  if (strcmp(value, "moon") == 0 || strcmp(value, "clock") == 0) {
+    if (!displayOn) {
+      Serial.println("[face] mode=moon ignored while display off");
+      return;
+    }
+    setMoonClockMode(true);
+    Serial.println("[face] mode=moon");
+    return;
+  }
+  if (strcmp(value, "moon_off") == 0 || strcmp(value, "clock_off") == 0) {
+    setMoonClockMode(false);
+    Serial.println("[face] mode=moon_off");
+    return;
+  }
+  if (moonClockView.active()) {
+    // The clock is the home screen: other face modes (e.g. "normal" sent by
+    // an app) must not bring the character face back.
+    Serial.printf("[face] mode=%s ignored while moon clock is on\n", value);
+    return;
+  }
+
   if (strcmp(value, "photo") == 0) {
     pendingFaceModeNormalAfterPlayback = false;
     deferredFaceModeReadyMs = 0;
@@ -8515,7 +8880,7 @@ void updateWiFi(unsigned long now) {
 
 void updateScreenPetting(unsigned long now, const m5::touch_detail_t& touch) {
 #if STACKCHAN_HAS_SCREEN_TOUCH_PETTING
-  if (!displayOn || infoScreenVisible) {
+  if (!displayOn || infoScreenVisible || moonClockView.active()) {
     screenPettingCandidate = false;
     screenPettingTouchActive = false;
     screenPettingCandidateSinceMs = 0;
@@ -9303,6 +9668,60 @@ void updateTouch(unsigned long now) {
     return;
   }
 
+  if (moonClockView.alarmRinging()) {
+    return;  // the alarm is stopped by the loop on touch
+  }
+
+  if (moonClockView.timeEditing()) {
+    moonClockView.timeEditTouch(touch.x, touch.y, touch.wasPressed(), touch.isPressed(), now);
+    return;
+  }
+
+  if (moonClockView.active() && !infoScreenVisible) {
+    // Swipe right = Pomodoro page, swipe left = back to the clock.
+    // A tap on the clock makes Clawd happy; a double tap (or long press) drops sweets.
+    static bool tracking = false;
+    static bool holdFired = false;
+    static int32_t startX = 0;
+    static int32_t startY = 0;
+    const bool onClock = moonClockView.page() == MoonClockView::Page::Clock;
+    // Stroking Clawd raises his mood; those touches are not swipes or taps.
+    if (onClock && moonClockView.petTouch(touch.x, touch.y, touch.wasPressed(), touch.isPressed(), now)) {
+      tracking = false;
+      return;
+    }
+    if (touch.wasPressed()) {
+      tracking = true;
+      holdFired = false;
+      startX = touch.x;
+      startY = touch.y;
+      // Care buttons react on touch-down so a slow press or a slight slide still counts.
+      if (onClock && moonClockView.clockTap(touch.x, touch.y, now)) {
+        tracking = false;
+      }
+    }
+    // Holding (stroking) no longer drops sweets; only a double tap does.
+    if (tracking && touch.wasHold()) {
+      holdFired = true;
+    }
+    if (tracking && touch.wasReleased()) {
+      tracking = false;
+      const int32_t dx = touch.x - startX;
+      const int32_t dy = touch.y - startY;
+      if (abs(dx) >= 50 && abs(dx) > abs(dy) * 3 / 2) {
+        moonClockView.swipe(dx > 0 ? 1 : -1, now);
+      } else if (!holdFired && abs(dx) < 25 && abs(dy) < 25) {
+        if (!onClock) {
+          moonClockView.pageTap(startX, startY, now);
+        } else {
+          // Only the care buttons react to taps; sweets come from button B.
+          moonClockView.clockTap(startX, startY, now);
+        }
+      }
+    }
+    return;
+  }
+
   if (updateOverlayButtonTouch(now, touch)) {
     return;
   }
@@ -9347,8 +9766,72 @@ void updateTouch(unsigned long now) {
 #endif
 }
 
+// Holding both side buttons for 1 s opens (or closes) the info screen.
+// While it is open, A = +1 and B = next field; touch works as well.
+bool handleTimeEditButtons(unsigned long now) {
+  static unsigned long bothHoldStartMs = 0;
+  static bool consumed = false;
+  const bool a = M5.BtnA.isPressed();
+  const bool b = M5.BtnB.isPressed();
+  if (a && b) {
+    if (bothHoldStartMs == 0) {
+      bothHoldStartMs = now;
+    }
+    if (!consumed && now - bothHoldStartMs >= 1000) {
+      consumed = true;
+      if (moonClockView.timeEditing()) {
+        moonClockView.cancelTimeEdit();
+      } else {
+        // The info screen (Network etc.) opens only with this A+B hold.
+        // The clock is set from the Settings page (swipe).
+        setInfoScreenVisible(!infoScreenVisible);
+      }
+    }
+    return true;
+  }
+  if (consumed) {
+    if (!a && !b) {
+      consumed = false;
+      bothHoldStartMs = 0;
+    }
+    return true;
+  }
+  bothHoldStartMs = 0;
+  if (moonClockView.timeEditing()) {
+    if (M5.BtnA.wasClicked()) {
+      moonClockView.timeEditButton(true, now);
+    }
+    if (M5.BtnB.wasClicked()) {
+      moonClockView.timeEditButton(false, now);
+    }
+    return true;
+  }
+  return false;
+}
+
+void applyTimeEditResult(unsigned long now) {
+  uint32_t unixUtc = 0;
+  if (!moonClockView.takeTimeEditResult(unixUtc)) {
+    return;
+  }
+  if (!validStreetPassUnix(unixUtc)) {
+    Serial.printf("[time] manual time rejected unix=%lu\n", static_cast<unsigned long>(unixUtc));
+    return;
+  }
+  setSystemUnixTime(unixUtc);
+  streetPassController.syncTime(unixUtc, STACKCHAN_TIMEZONE_NAME, now);
+  writeStreetPassRtcTime(unixUtc);
+  lastClockOverlayUpdateMs = 0;
+  Serial.printf("[time] manual time set unix=%lu\n", static_cast<unsigned long>(unixUtc));
+}
+
 void updateButtons(unsigned long now) {
   (void)now;
+#if STACKCHAN_DEVICE_STOPWATCH
+  if (displayOn && handleTimeEditButtons(now)) {
+    return;
+  }
+#endif
 #if STACKCHAN_SMALL_DISPLAY
   if (!interactionsReady(now)) {
     return;
@@ -9501,8 +9984,10 @@ void updateButtons(unsigned long now) {
     return;
   }
 #endif
-  if (M5.BtnA.wasSingleClicked()) {
-    setInfoScreenVisible(!infoScreenVisible);
+  if (M5.BtnA.wasSingleClicked() && moonClockView.active() && !infoScreenVisible &&
+      moonClockView.page() == MoonClockView::Page::Clock) {
+    Serial.println("[moon] button A -> sweets");
+    moonClockView.triggerSweets(now);
     return;
   }
   if (M5.BtnB.wasHold()) {
@@ -9766,6 +10251,21 @@ void setup() {
     Serial.println("[fs] LittleFS mounted");
   }
 
+  // Boot straight into the moon clock without flashing the character face.
+  const bool moonAtBoot = loadMoonClockPreference();
+  loadMoonBody();
+  loadMoonCare();
+  loadMoonAlarms();
+  {
+    Preferences moonPrefs;
+    moonPrefs.begin("moon", true);
+    moonClockView.setPomodoroMinutes(moonPrefs.getUChar("pf", 25), moonPrefs.getUChar("ps", 5),
+                                     moonPrefs.getUChar("pl", 15));
+    moonPrefs.end();
+  }
+  if (moonAtBoot) {
+    faceController.setEnabled(false);
+  }
   faceController.begin();
   applyThermalFaceMode();
   affectionController.begin(&preferences);
@@ -9788,7 +10288,11 @@ void setup() {
   connectWiFi();
   interactionReadyAtMs = millis() + INTERACTION_STARTUP_IGNORE_MS;
   lastInitializeDrawMs = 0;
-  drawInitializeScreen(millis());
+  if (moonAtBoot) {
+    setMoonClockMode(true, false);
+  } else {
+    drawInitializeScreen(millis());
+  }
 }
 
 void loop() {
@@ -9826,6 +10330,7 @@ void loop() {
   lipDiagStepStartedAt = millis();
 #endif
   updateSharedImuSample(now);
+  updateLookWake(now);
   updateStepCounter(now);
   updateStepAffectionReward(now);
   updateStepSync(now);
@@ -9843,6 +10348,45 @@ void loop() {
   updateShake(now);
   updateInteractionMicPause();
   updateHaptic(now);
+  moonClockView.backgroundTick(now);
+  if (moonClockView.takeWifiReconnect() && networkMode == NetworkMode::Sta) {
+    beginStaWifiConnection("manual_reconnect", true);
+  }
+  {
+    const uint32_t careUnix = streetPassController.estimatedUnix(now);
+    moonClockView.careTick(now, careUnix, validStreetPassUnix(careUnix));
+    moonClockView.alarmTick(now, careUnix, validStreetPassUnix(careUnix));
+    if (moonClockView.takeAlarmAlert() && !displayOn) {
+      setDisplayOn(true);
+    }
+    if (moonClockView.alarmRinging()) {
+      if (M5.BtnA.isPressed() || M5.BtnB.isPressed() || M5.Touch.getCount() > 0) {
+        moonClockView.dismissAlarm();
+      } else if (moonClockView.alarmBeepDue(now)) {
+        pulseHaptic(200, 700, now);
+        audioController.playAlarm();
+      }
+    }
+    if (moonClockView.takeAlarmDirty()) {
+      saveMoonAlarms();
+    }
+    static unsigned long lastCareSaveMs = 0;
+    if (now - lastCareSaveMs >= 5000UL && moonClockView.takeCareDirty()) {
+      lastCareSaveMs = now;
+      saveMoonCare();
+    }
+    if (moonClockView.takeCareAlert()) {
+      pulseHaptic(200, 500, now);
+      if (!displayOn) {
+        setDisplayOn(true);
+      }
+    }
+  }
+  if (moonClockView.takePomodoroAlert()) {
+    pulseHaptic(200, 700, now);
+    audioController.playAlarm();
+    Serial.println("[pomodoro] alert");
+  }
 #if CLASSIC_FACE_LIP_SYNC_DIAG_LOG_ENABLED
   if (millis() - lipDiagStepStartedAt > 20) {
     Serial.printf("[lip.loop] step=input elapsed_ms=%lu current=%d audio=%d\n",
@@ -9917,7 +10461,11 @@ void loop() {
     const bool speaking = currentState == ChanState::Speaking ||
                           audioController.state() == ChanState::Speaking;
     if (displayOn && !speaking) {
-      drawInitializeScreen(now);
+      if (moonClockView.active()) {
+        updateMoonClockFrame(now);
+      } else {
+        drawInitializeScreen(now);
+      }
     }
     audioController.update(now);
     updateSpeakingFaceStateAfterPlayback();
@@ -9952,6 +10500,17 @@ void loop() {
       loggedInfoScreenSpeakingSkip = false;
     }
 #endif
+    // Settings are only a visit: with the moon clock as home screen, return
+    // to it after 15 s without any button or touch.
+    if (M5.BtnA.isPressed() || M5.BtnB.isPressed() || M5.BtnPWR.isPressed() ||
+        M5.Touch.getCount() > 0) {
+      infoScreenLastActivityMs = now;
+    }
+    // Signed difference: infoScreenLastActivityMs can be a few ms newer than `now`.
+    if (moonClockView.active() && static_cast<long>(now - infoScreenLastActivityMs) >= 15000L) {
+      setInfoScreenVisible(false);
+      return;
+    }
     if (settingsPage == SettingsPage::Power && now - lastInfoDrawMs >= 3000) {
       drawInfoScreen();
     }
@@ -10012,7 +10571,11 @@ void loop() {
         faceController.setVoiceMouthLevel(voiceMouthLevelFromPlaybackPeak(faceNow), faceNow);
 #endif
       }
-      faceController.update(faceNow);
+      if (moonClockView.active()) {
+        updateMoonClockFrame(faceNow);
+      } else {
+        faceController.update(faceNow);
+      }
       noteVoicePerfFaceUpdate(speaking,
                               static_cast<uint32_t>(millis() - faceStartedAt),
                               faceNow);

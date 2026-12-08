@@ -134,6 +134,8 @@ public:
   bool isMicStreaming() const;
   void setRemoteVadActive(bool active);
   bool playDiagnosticTone(uint32_t durationMs = 350);
+  // Short alarm melody (blocking, about 1.3 s). Used by the Pomodoro timer.
+  bool playAlarm();
   bool measureMicDiagnostic(uint32_t durationMs, MicDiagnosticResult& result, const MicDiagnosticConfig& config = MicDiagnosticConfig{});
   MicRuntimeStats micRuntimeStats() const;
   AudioPlaybackDiagnostic playbackDiagnostic() const;

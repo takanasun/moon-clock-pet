@@ -633,6 +633,42 @@ bool AudioController::playDiagnosticTone(uint32_t durationMs) {
   return ok;
 }
 
+bool AudioController::playAlarm() {
+  if (state_ == ChanState::Speaking || pendingIdleAfterPlayback_) {
+    return false;
+  }
+  const bool resumeMic = state_ == ChanState::Listening && micEnabled_ && !micMuted_;
+  if (resumeMic) {
+    stopMicInput("alarm");
+  }
+  bool ok = M5.Speaker.begin();
+  if (ok) {
+#if STACKCHAN_DEVICE_STOPWATCH
+    configureStopwatchSpeakerHardware(true, "alarm");
+    const uint8_t alarmVolume = volume_ < 200 ? 200 : volume_;
+#else
+    const uint8_t alarmVolume = volume_;
+#endif
+    M5.Speaker.setVolume(alarmVolume);
+    M5.Speaker.setChannelVolume(AUDIO_SPEAKER_CHANNEL, 255);
+    static constexpr float kNotes[] = {988.0f, 1319.0f, 988.0f, 1319.0f, 1568.0f};
+    for (float note : kNotes) {
+      M5.Speaker.tone(note, 170, AUDIO_SPEAKER_CHANNEL, true);
+      delay(250);
+    }
+    delay(120);
+    M5.Speaker.stop(AUDIO_SPEAKER_CHANNEL);
+    M5.Speaker.end();
+#if STACKCHAN_DEVICE_STOPWATCH
+    configureStopwatchSpeakerHardware(false, "alarm-end");
+#endif
+  }
+  if (resumeMic && state_ == ChanState::Listening && !micMuted_) {
+    startMicInput();
+  }
+  return ok;
+}
+
 bool AudioController::measureMicDiagnostic(uint32_t durationMs, MicDiagnosticResult& result, const MicDiagnosticConfig& config) {
   result = MicDiagnosticResult{};
   result.durationMs = durationMs;
