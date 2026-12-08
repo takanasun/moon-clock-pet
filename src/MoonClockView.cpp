@@ -991,6 +991,15 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
       careDirty_ = true;
       Serial.printf("[care] step goal %u reached\n", static_cast<unsigned>(goalSteps_));
     }
+    // Mood history for the phone page: one sample every 30 minutes.
+    if (moodHistSampleMs_ == 0 || now - moodHistSampleMs_ >= 1800000UL) {
+      moodHistSampleMs_ = now;
+      moodHist_[moodHistHead_] = static_cast<uint8_t>(mood_ + 0.5f);
+      moodHistHead_ = (moodHistHead_ + 1) % kMoodHistSize;
+      if (moodHistCount_ < kMoodHistSize) ++moodHistCount_;
+      moodHistLastUnix_ = unixUtc;
+      careDirty_ = true;
+    }
     // Seasonal event of the day: a greeting and a little mood bonus, once per event day.
     {
       int ev = 0;
@@ -1935,6 +1944,21 @@ static const ExtraPet* extraPetOf(int pet) {
   if (pet >= 10 && pet < 10 + kExtraPet2Count) return &kExtraPets2[pet - 10];
   if (pet >= 16 && pet < 16 + kExtraPet3Count) return &kExtraPets3[pet - 16];
   return nullptr;
+}
+
+bool MoonClockView::petSprite(int id, PetSprite& out) const {
+  if (id == 0) {
+    out = {nullptr, nullptr, kClawdPixels, kClawdWidth, kClawdHeight};
+    return true;
+  }
+  if (id == 8 || id == 9) {
+    out = {kHeroIdx[id - 8][0], kHeroPal[id - 8][0], nullptr, kHeroW, kHeroH};
+    return true;
+  }
+  const ExtraPet* e = extraPetOf(id);
+  if (e == nullptr) return false;
+  out = {e->idx, e->pal, nullptr, kClawdWidth, kClawdHeight};
+  return true;
 }
 
 void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,

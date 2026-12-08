@@ -82,6 +82,25 @@ public:
   }
   // Evolution egg: before the form changes the pet turns into an egg at bedtime;
   // touching it the next day makes it hatch in a puff of smoke.
+  // Data for the phone-browser pet page.
+  struct PetSprite {
+    const uint8_t* idx;    // palette index image (null for Clawd)
+    const uint16_t* pal;   // palette (index 0 = transparent)
+    const uint16_t* rgb;   // plain RGB565 image (Clawd only, 0xFFFF = transparent)
+    int w, h;
+  };
+  bool petSprite(int id, PetSprite& out) const;
+  static constexpr int kMoodHistSize = 336;  // 7 days at one sample per 30 minutes
+  const uint8_t* moodHistRaw() const { return moodHist_; }
+  int moodHistHead() const { return moodHistHead_; }
+  int moodHistCount() const { return moodHistCount_; }
+  uint32_t moodHistLastUnix() const { return moodHistLastUnix_; }
+  void setMoodHistory(const uint8_t* data, int head, int count, uint32_t lastUnix) {
+    for (int i = 0; i < kMoodHistSize; ++i) moodHist_[i] = data != nullptr ? data[i] : 255;
+    moodHistHead_ = head < 0 || head >= kMoodHistSize ? 0 : head;
+    moodHistCount_ = count < 0 || count > kMoodHistSize ? 0 : count;
+    moodHistLastUnix_ = lastUnix;
+  }
   // Seasonal events and the outing (souvenirs).
   uint16_t souvenirMask() const { return souvenirMask_; }
   int32_t eventDoneKey() const { return eventDoneKey_; }
@@ -324,6 +343,11 @@ private:
   float liftOverride_ = -1.0f;      // game: draw the pet at exactly this height
   float gameBudget_ = 6.0f;
   unsigned long gameBudgetMs_ = 0;
+  uint8_t moodHist_[kMoodHistSize] = {};
+  int moodHistHead_ = 0;
+  int moodHistCount_ = 0;
+  uint32_t moodHistLastUnix_ = 0;
+  unsigned long moodHistSampleMs_ = 0;
   int8_t eventOverride_ = -1;    // settings test
   int8_t eventToday_ = 0;
   uint8_t eventTestStep_ = 0;

@@ -6,6 +6,7 @@
 #include <WebServer.h>
 
 #include "MoonClockJaFont.h"
+#include "MoonClockWeb.h"
 #include "config.h"
 
 #if STACKCHAN_HAS_STACKCHAN_BSP
@@ -4307,6 +4308,95 @@ void handleMicTestRequest() {
   sendJson(ok ? 200 : 409, body.c_str());
 }
 
+// ---- Phone pet page (/pet): encyclopedia, souvenirs and mood graph ---------------------
+void handlePetPageRequest() {
+  addCorsHeaders();
+  httpServer.sendHeader("Cache-Control", "no-store");
+  httpServer.send_P(200, "text/html; charset=utf-8", kPetPageHtml);
+}
+
+String base64Encode(const uint8_t* data, size_t len) {
+  static const char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  String out;
+  out.reserve((len + 2) / 3 * 4 + 4);
+  for (size_t i = 0; i < len; i += 3) {
+    const uint32_t b0 = data[i];
+    const uint32_t b1 = i + 1 < len ? data[i + 1] : 0;
+    const uint32_t b2 = i + 2 < len ? data[i + 2] : 0;
+    const uint32_t v = (b0 << 16) | (b1 << 8) | b2;
+    out += kTable[(v >> 18) & 63];
+    out += kTable[(v >> 12) & 63];
+    out += i + 1 < len ? kTable[(v >> 6) & 63] : '=';
+    out += i + 2 < len ? kTable[v & 63] : '=';
+  }
+  return out;
+}
+
+void handlePetApiRequest() {
+  String json;
+  json.reserve(2400);
+  json += F("{\"mood\":");
+  json += String(moonClockView.mood(), 1);
+  json += F(",\"pet\":");
+  json += String(moonClockView.petIndex());
+  json += F(",\"dex\":");
+  json += String(static_cast<unsigned long>(moonClockView.dexSeen()));
+  json += F(",\"sv\":");
+  json += String(static_cast<unsigned>(moonClockView.souvenirMask()));
+  json += F(",\"steps\":");
+  json += String(static_cast<unsigned long>(stepCounterController.todayValid() ? stepCounterController.todaySteps() : 0));
+  json += F(",\"goal\":");
+  json += String(static_cast<unsigned long>(moonClockView.stepGoal()));
+  json += F(",\"histEnd\":");
+  json += String(static_cast<unsigned long>(moonClockView.moodHistLastUnix() + CLOCK_DISPLAY_UTC_OFFSET_MINUTES * 60));
+  json += F(",\"hist\":[");
+  const int count = moonClockView.moodHistCount();
+  const int head = moonClockView.moodHistHead();
+  const uint8_t* raw = moonClockView.moodHistRaw();
+  for (int i = 0; i < count; ++i) {
+    const int idx = (head - count + i + MoonClockView::kMoodHistSize * 2) % MoonClockView::kMoodHistSize;
+    if (i > 0) json += ',';
+    json += String(static_cast<unsigned>(raw[idx]));
+  }
+  json += F("]}");
+  addCorsHeaders();
+  httpServer.sendHeader("Cache-Control", "no-store");
+  httpServer.send(200, "application/json", json);
+}
+
+void handlePetSpriteRequest() {
+  const int id = httpServer.arg("id").toInt();
+  MoonClockView::PetSprite sp;
+  if (!moonClockView.petSprite(id, sp)) {
+    sendJson(404, "{\"error\":\"unknown pet\"}");
+    return;
+  }
+  String json;
+  json.reserve(8000);
+  json += F("{\"w\":");
+  json += String(sp.w);
+  json += F(",\"h\":");
+  json += String(sp.h);
+  if (sp.rgb != nullptr) {
+    json += F(",\"rgb\":\"");
+    json += base64Encode(reinterpret_cast<const uint8_t*>(sp.rgb), static_cast<size_t>(sp.w) * sp.h * 2);
+    json += '"';
+  } else {
+    json += F(",\"pal\":[");
+    for (int i = 0; i < 32; ++i) {
+      if (i > 0) json += ',';
+      json += String(static_cast<unsigned>(sp.pal[i]));
+    }
+    json += F("],\"idx\":\"");
+    json += base64Encode(sp.idx, static_cast<size_t>(sp.w) * sp.h);
+    json += '"';
+  }
+  json += '}';
+  addCorsHeaders();
+  httpServer.sendHeader("Cache-Control", "max-age=3600");
+  httpServer.send(200, "application/json", json);
+}
+
 void startHttpServer() {
   if (httpStarted) {
     return;
@@ -4338,6 +4428,9 @@ void startHttpServer() {
     httpServer.on("/wifi", HTTP_GET, []() {
       sendWifiPage();
     });
+    httpServer.on("/pet", HTTP_GET, handlePetPageRequest);
+    httpServer.on("/api/pet", HTTP_GET, handlePetApiRequest);
+    httpServer.on("/api/pet/sprite", HTTP_GET, handlePetSpriteRequest);
     httpServer.on("/setup", HTTP_GET, []() {
       sendWifiPage();
     });
@@ -6679,6 +6772,10 @@ void saveMoonCare() {
   p.putBool("egg", moonClockView.egg());
   p.putUInt("dex32", moonClockView.dexSeen());
   p.putUInt("goal", moonClockView.stepGoal());
+  p.putBytes("mh", moonClockView.moodHistRaw(), MoonClockView::kMoodHistSize);
+  p.putInt("mhh", moonClockView.moodHistHead());
+  p.putInt("mhc", moonClockView.moodHistCount());
+  p.putUInt("mhu", moonClockView.moodHistLastUnix());
   p.putInt("evk", moonClockView.eventDoneKey());
   p.putUShort("sv", moonClockView.souvenirMask());
   p.putInt("ovk", moonClockView.outingDayKey());
@@ -6707,6 +6804,12 @@ void loadMoonCare() {
   const bool egg = eggVer && p.getBool("egg", false);
   const int nextPet = p.getUChar("npet", 0);
   const uint32_t goalSteps = p.getUInt("goal", 6000);
+  uint8_t histBuf[MoonClockView::kMoodHistSize];
+  memset(histBuf, 255, sizeof(histBuf));
+  p.getBytes("mh", histBuf, sizeof(histBuf));
+  const int histHead = p.getInt("mhh", 0);
+  const int histCount = p.getInt("mhc", 0);
+  const uint32_t histUnix = p.getUInt("mhu", 0);
   const int32_t eventDone = p.getInt("evk", -1);
   const uint16_t souvenirs = p.getUShort("sv", 0);
   const int32_t outingDay = p.getInt("ovk", -1);
@@ -6733,6 +6836,7 @@ void loadMoonCare() {
   }
   moonClockView.setEgg(egg, nextPet);
   moonClockView.setGoal(goalSteps, goalDone);
+  moonClockView.setMoodHistory(histBuf, histHead, histCount, histUnix);
   moonClockView.setEventOuting(eventDone, souvenirs, outingDay, outingMask);
   moonClockView.setDexSeen(dexSeen | 1UL);
   moonClockView.setPet(petIdx, petPeriod, moodSum, moodMin);
