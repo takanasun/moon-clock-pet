@@ -7,8 +7,11 @@ The Claude Code mascot "Clawd" hops on the moon, and how well you care for it sh
 
 - **Moon-phase clock**: moon phases and a sky that follows the seasonal sunrise and sunset (sunset glow, night), with rain, snow, leaves, and petals.
 - **Pet care**: feeding, poop, toilet, medicine, and sweets. Mood runs from 0 to 100 and is shown as black, purple, orange, yellow, or pink.
-  The character changes every 3 days, and neglect makes it evolve into a bat, mushroom, and so on.
+  The character changes every 3 days. Neglect makes it evolve into a bat, mushroom, skull cat, or the purple-jacket kid.
+  The evening before a change (22:00) the pet turns into an egg, and touching it the next day hatches it in a puff of smoke.
+- **Encyclopedia**: records every pet you have met (32 in total); the ones you have not met yet show as silhouettes.
 - **Alarm**: a time and ON/OFF setting for each day, Sunday to Saturday.
+- **Quiet nights**: from 22:00 to 7:00 no new poop, hunger, or sickness appears.
 - **Power saving**: the screen turns off after 20 seconds (not while charging) and wakes when you pick the device up and hold it level.
 
 See [docs/moon_clock_branch.md](docs/moon_clock_branch.md) for features, controls, and build steps.

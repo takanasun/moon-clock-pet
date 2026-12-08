@@ -7,7 +7,10 @@ It is forked from Corvelis/stackchan-pet-fw.
 
 - **Moon-phase clock**: moon phases and sky colours that follow the seasonal sunrise and sunset (sunset glow, night). Rain, snow, leaves, and petals.
 - **Pet (Clawd)**: hops on the moon. The character rotates every 3 days. If the 3-day average mood is 30 or lower it evolves into a bat or mushroom; at 15 or lower, into a hooded skull cat. It sleeps from 1:00 to 6:00. The blue robot turns into a car every minute.
-- **Care**: hungry at 7, 12, and 18 o'clock; up to 3 poops; food, toilet, and medicine buttons. Mood (0-100) shows as body colour (black, purple, orange, yellow, pink from worst to best). Over 350 kcal of sweets a day fattens the pet and lowers mood. 200 steps give +1 mood, and petting raises it. State is saved on the device.
+  The evening before a change (22:00) the pet turns into an egg; touching it between 6:00 and 22:00 the next day hatches it in a puff of smoke.
+- **Pets (32 in total)**: Clawd, bunny, robot, sheep, bear, bat, mushroom, skull cat, the red- and purple-jacket kids (8 expressions chosen from the pet's state, with dozing and thinking mixed in at random), ghost, jellyfish, pudding, hedgehog, onigiri, tin robot, and 16 chemical-formula pets. Clawd is the home pet: Clawd on even periods, and on odd periods a guest you have not met yet (met ones come later). A 3-day average mood of 15 or lower evolves into the skull cat or purple-jacket kid; 30 or lower, into a bat or mushroom.
+- **Encyclopedia**: open it by swiping. It records every pet you have met; tap one for its name and a hint. Use the "<" and ">" beside the title to change page.
+- **Care**: hungry at 7, 12, and 18 o'clock; up to 3 poops; food, toilet, and medicine buttons. Mood (0-100) shows as body colour (black, purple, orange, yellow, pink from worst to best). Over 350 kcal of sweets a day fattens the pet and lowers mood. 200 steps give +1 mood, and petting raises it. State is saved on the device. From 22:00 to 7:00 no new poop, hunger, or sickness appears.
 - **Alarm**: time and ON/OFF per day, Sunday to Saturday.
 - **Other**: the screen turns off after 20 seconds (not while charging) and wakes when picked up and held level. The Japanese font is reduced to hiragana and katakana (kanji are not drawn).
 
@@ -18,7 +21,7 @@ It is forked from Corvelis/stackchan-pet-fw.
 | Button A (clock page) | Drop one sweet |
 | Button B | Toggle the display |
 | Hold A+B for 1 s | Show/hide the info screen |
-| Swipe left/right | Change page (clock, pomodoro, alarm, settings) |
+| Swipe left/right | Change page (clock, pomodoro, alarm, encyclopedia, settings) |
 | Settings page | SET TIME, RESET BODY, WI-FI RECONNECT, RESET MOOD, CARE TEST, PET TEST |
 
 Set the time from SET TIME on the settings page.
@@ -42,6 +45,9 @@ Notes:
 | `src/MoonClockView.h/.cpp` | Clock, sky, moon, care, and alarm |
 | `src/MoonClockCharacter.h` | Clawd pixel art |
 | `src/MoonClockPets.h` | Other pets (bunny, robot, sheep, bear, bat, mushroom, cat) |
+| `src/MoonClockPets2.h` | Ghost, jellyfish, pudding, hedgehog, onigiri, tin robot |
+| `src/MoonClockPets3.h` | 16 chemical-formula pets |
+| `src/MoonClockHero.h` | Red- and purple-jacket kids (8 expressions) |
 | `src/MoonClockRobot.h` | Robot and car frames |
 | `src/MoonClockSleep.h` | Sleeping frames |
 | `src/MoonClockMoonTexture.h`, `MoonClockSky.h` | Moon and sky image data |
