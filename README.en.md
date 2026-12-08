@@ -7,7 +7,7 @@ The Claude Code mascot "Clawd" hops on the moon, and how well you care for it sh
 
 - **Moon-phase clock**: moon phases and a sky that follows the seasonal sunrise and sunset (sunset glow, night), with rain, snow, leaves, and petals.
 - **Pet care**: feeding, poop, toilet, medicine, and sweets. Mood runs from 0 to 100 and is shown as black, purple, orange, yellow, or pink.
-  The character changes every 3 days. Neglect makes it evolve into a bat, mushroom, skull cat, or the purple-jacket kid.
+  The character changes every 3 days. A low 3-day average mood turns it into a bat, mushroom, skull cat, or the purple-jacket kid, and a very good one brings the red-jacket kid.
   The evening before a change (22:00) the pet turns into an egg, and touching it the next day hatches it in a puff of smoke.
 - **Step goal**: a daily goal (6000 by default, adjustable) and a 7-day bar chart. Reaching it cheers the pet up and raises its mood.
 - **Encyclopedia**: records every pet you have met (32 in total); the ones you have not met yet show as silhouettes.

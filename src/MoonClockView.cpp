@@ -899,29 +899,34 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
     } else if (period != petPeriod_) {
       const float avg = moodMin_ > 1.0f ? moodSum_ / moodMin_ : 50.0f;
       // 0 Clawd, 1 bunny, 2 blue bear, 3 sheep, 4 cream bear, 5 bat, 6 mushroom, 7 skull cat
-      uint8_t evolved;
+      uint8_t evolved = 0;
       if (avg <= 15.0f) {
-        evolved = (period & 1) ? 9 : 7;                     // purple jacket / skull cat
-      } else if (avg <= 30.0f) {
-        evolved = static_cast<uint8_t>(5 + (period & 1));   // bat / mushroom
-      } else {
-        // Clawd is home: even periods Clawd, odd periods a guest (bunny, robot, sheep, bear).
-        // bunny, robot, sheep, bear, red jacket, ghost, jellyfish, pudding, hedgehog, onigiri, tin robot
-        static const uint8_t kGuests[27] = {1,  2,  3,  4,  8,  10, 11, 12, 13, 14, 15, 16, 17, 18,
-                                            19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
-        evolved = 0;
-        if (period & 1) {
-          // Meet someone new first: take the next guest that is not in the book yet.
-          const int base = (period / 2) % 27;
-          evolved = kGuests[base];
-          for (int k = 0; k < 27; ++k) {
-            const uint8_t cand = kGuests[(base + k) % 27];
-            if (!(dexSeen_ & (1UL << cand))) {
-              evolved = cand;
-              break;
-            }
+        evolved = 9;                                    // purple jacket
+      } else if (avg < 30.0f) {
+        static const uint8_t kBad[3] = {5, 6, 7};       // bat, mushroom, skull cat
+        evolved = kBad[period % 3];
+        for (int k = 0; k < 3; ++k) {
+          const uint8_t cand = kBad[(period + k) % 3];
+          if (!(dexSeen_ & (1UL << cand))) {
+            evolved = cand;
+            break;
           }
         }
+      } else if (period & 1) {
+        // Odd periods: a guest. Guests you have not met come first.
+        static const uint8_t kGuests[26] = {1,  2,  3,  4,  10, 11, 12, 13, 14, 15, 16, 17, 18,
+                                            19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+        const int base = (period / 2) % 26;
+        evolved = kGuests[base];
+        for (int k = 0; k < 26; ++k) {
+          const uint8_t cand = kGuests[(base + k) % 26];
+          if (!(dexSeen_ & (1UL << cand))) {
+            evolved = cand;
+            break;
+          }
+        }
+      } else {
+        evolved = avg >= 70.0f ? 8 : 0;                 // red jacket (good care only) / Clawd
       }
       Serial.printf("[care] egg avgMood=%.1f -> next pet %d\n", avg, evolved);
       nextPet_ = evolved;
@@ -3171,9 +3176,10 @@ const HitBox kHandBox[3] = {{46, 262, 86, 50}, {150, 262, 86, 50}, {254, 262, 86
 const HitBox kDirBox[4] = {{150, 206, 86, 46}, {150, 310, 86, 46}, {60, 258, 86, 46}, {240, 258, 86, 46}};  // up down left right
 const char* const kHandName[3] = {"グー", "チョキ", "パー"};
 const char* const kDirName[4] = {"うえ", "した", "ひだり", "みぎ"};
-constexpr float kJumpV0 = 470.0f;    // px/s
-constexpr float kJumpV1 = 430.0f;    // second jump in the air
-constexpr float kJumpGravity = 1250.0f;
+// Apex 50 px, about 0.81 s in the air (1.25x the original width).
+constexpr float kJumpV0 = 247.0f;    // px/s
+constexpr float kJumpV1 = 235.0f;    // second jump in the air
+constexpr float kJumpGravity = 610.0f;
 }  // namespace
 
 void MoonClockView::awardGameMood(float points) {
@@ -3278,10 +3284,10 @@ void MoonClockView::drawGamesPage(unsigned long now) {
       default: canvas_.fillTriangle(ax + sz, ay, ax - sz, ay - sz, ax - sz, ay + sz, col); break;
     }
   };
-  auto drawPet = [&](int32_t groundY, float hp) {
+  auto drawPet = [&](int32_t groundY, float hp, int32_t centerX) {
     const bool wasSleeping = sleeping_;
     sleeping_ = false;
-    drawCharacter(now, cx - 32, groundY, hp, false);
+    drawCharacter(now, centerX - 32, groundY, hp, false);
     sleeping_ = wasSleeping;
   };
   auto bubble = [&](const char* msg, int32_t by) {
@@ -3331,7 +3337,7 @@ void MoonClockView::drawGamesPage(unsigned long now) {
     }
     float hp = 0.0f;
     if (now < cheerUntilMs_) hp = static_cast<float>(now % 700) / 700.0f;
-    drawPet(layoutY(150), hp);
+    drawPet(layoutY(150), hp, cx);
     canvas_.setTextColor(white);
     // Status line.
     char line[48];
@@ -3403,7 +3409,7 @@ void MoonClockView::drawGamesPage(unsigned long now) {
     }
   }
   liftOverride_ = gJY_;
-  drawPet(groundY, gJY_ > 2.0f ? 0.5f : 0.0f);
+  drawPet(groundY, gJY_ > 2.0f ? 0.5f : 0.0f, petCx);  // drawn where the hit test expects it
   liftOverride_ = -1.0f;
   // Ground and the post.
   canvas_.drawFastHLine(layoutX(40), groundY + 6, layoutX(346) - layoutX(40), canvas_.color565(90, 98, 120));
@@ -3536,9 +3542,10 @@ const char* const kDexNames[kDexCount] = {"Clawd", "うさぎ", "ロボ", "ひ�
                                         "オゾン O3", "フラーレン C60", "りゅうかすいそ H2S", "しょうさんカリウム", "すいしょう SiO2"};
 const char* dexHint(int i) {
   if (i == 0) return "さいしょからいっしょ";
-  if (i == 5 || i == 6) return "3にちのきげんが30いかでしんか";
-  if (i == 7 || i == 9) return "3にちのきげんが15いかでしんか";
-  return "おせわがじょうずだとあえる";
+  if (i == 5 || i == 6 || i == 7) return "3にちのきげんが30みまんでしんか";
+  if (i == 9) return "3にちのきげんが15いかでしんか";
+  if (i == 8) return "3にちのきげんが70いじょうでしんか";
+  return "3にちのきげんが30いじょうであえる";
 }
 const HitBox kDexPrev = {58, 26, 44, 36};
 const HitBox kDexNext = {284, 26, 44, 36};
