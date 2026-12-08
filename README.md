@@ -1,6 +1,31 @@
-# Stack-chan Multi-Device Controller
+# Moon Clock Pet for M5Stack StopWatch
 
 [日本語](README.md) | [English](README.en.md)
+
+M5Stack StopWatch（円形AMOLED）で動く、**月齢時計とペット育成**のファームウェアです。
+月の上でClaude Codeのマスコット「Clawd」が跳ね、世話をすると機嫌が体の色に出ます。
+
+- **月齢時計**: 月の満ち欠けと、季節ごとの日の出・日の入りに合わせた空の色（夕焼け、夜）。雨・雪・葉・花びらの演出。
+- **ペット育成**: ごはん、うんち、トイレ、薬、お菓子。機嫌は0〜100で、黒・紫・オレンジ・黄・ピンクの色に出ます。
+  3日ごとにキャラが交代し、世話が足りないとコウモリやキノコなどに進化します。
+- **アラーム**: 日〜土の曜日ごとに時刻とON/OFFを設定。
+- **省電力**: 20秒で画面OFF（充電中は除く）。持ち上げて水平にすると点灯。
+
+機能、操作、ビルド方法は[docs/moon_clock_branch.ja.md](docs/moon_clock_branch.ja.md)を参照してください。
+
+```
+pio run -e m5stack-stopwatch -t upload
+```
+
+## 元プロジェクトについて
+
+このリポジトリは、[Corvelis/stackchan-pet-fw](https://github.com/Corvelis/stackchan-pet-fw)（MIT License）の派生です。
+顔アニメーション、音声、通信、OTAなどの土台は元のプロジェクトのものです。
+以下は元のプロジェクト（v0.4.1）の説明です。
+
+---
+
+## Stack-chan Multi-Device Controller（元プロジェクト）
 
 CoreS3 + ｽﾀｯｸﾁｬﾝ、M5Stack StopWatch、AtomS3R Chatbot向けの共通ファームウェアです。
 顔アニメーション、音声ストリーミング、なでなで／ふりふり／ぐるぐる反応、StreetPass、
@@ -8,8 +33,6 @@ HTTP・WebSocket・USB Serial接続を提供します。CoreS3ではサーボと
 
 このリポジトリはデバイス本体側のファームウェアです。外部クライアントの実装は含みません。
 
-> **このブランチ（moon-clock-pet）について**: M5Stack StopWatch向けに、月齢時計・ペット育成・アラームを追加した派生ブランチです。
-> 機能、操作、ビルド方法、元プロジェクトの取り込み方は[docs/moon_clock_branch.ja.md](docs/moon_clock_branch.ja.md)を参照してください。
 
 ## 最新リリース: v0.4.1
 

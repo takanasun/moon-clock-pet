@@ -1,6 +1,31 @@
-# Stack-chan Multi-Device Controller
+# Moon Clock Pet for M5Stack StopWatch
 
 [日本語](README.md) | [English](README.en.md)
+
+Firmware for the M5Stack StopWatch (round AMOLED) that runs a **moon-phase clock with a virtual pet**.
+The Claude Code mascot "Clawd" hops on the moon, and how well you care for it shows in its body colour.
+
+- **Moon-phase clock**: moon phases and a sky that follows the seasonal sunrise and sunset (sunset glow, night), with rain, snow, leaves, and petals.
+- **Pet care**: feeding, poop, toilet, medicine, and sweets. Mood runs from 0 to 100 and is shown as black, purple, orange, yellow, or pink.
+  The character changes every 3 days, and neglect makes it evolve into a bat, mushroom, and so on.
+- **Alarm**: a time and ON/OFF setting for each day, Sunday to Saturday.
+- **Power saving**: the screen turns off after 20 seconds (not while charging) and wakes when you pick the device up and hold it level.
+
+See [docs/moon_clock_branch.md](docs/moon_clock_branch.md) for features, controls, and build steps.
+
+```
+pio run -e m5stack-stopwatch -t upload
+```
+
+## About the upstream project
+
+This repository is a derivative of [Corvelis/stackchan-pet-fw](https://github.com/Corvelis/stackchan-pet-fw) (MIT License).
+The face animation, audio, networking, and OTA foundations come from the upstream project.
+The rest of this file describes the upstream project (v0.4.1).
+
+---
+
+## Stack-chan Multi-Device Controller (upstream)
 
 Shared firmware for CoreS3 + Stack-chan, M5Stack StopWatch, and AtomS3R Chatbot.
 It provides face animation, audio streaming, petting／shake／guruguru reactions,
