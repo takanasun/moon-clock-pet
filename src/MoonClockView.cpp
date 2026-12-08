@@ -475,6 +475,10 @@ void MoonClockView::drawFrame(unsigned long now, uint32_t unixUtc, bool timeVali
     drawAlarmPage(now);
     return;
   }
+  if (page_ == Page::Steps) {
+    drawStepsPage(now);
+    return;
+  }
   if (page_ == Page::Dex) {
     drawDexPage(now);
     return;
@@ -924,6 +928,17 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
       careDirty_ = true;
     }
     const int32_t dayKey = local.tm_year * 400 + local.tm_yday;
+    // Daily step goal reached: cheer, a mood bonus, once a day.
+    if (stepsValid_ && todaySteps_ >= goalSteps_ && goalDoneKey_ != dayKey) {
+      goalDoneKey_ = dayKey;
+      mood_ = mood_ + 10.0f > 100.0f ? 100.0f : mood_ + 10.0f;
+      cheerStartMs_ = now;
+      cheerUntilMs_ = now + 4000;
+      goalMsgUntilMs_ = now + 8000;
+      if (daytime) careAlert_ = true;
+      careDirty_ = true;
+      Serial.printf("[care] step goal %u reached\n", static_cast<unsigned>(goalSteps_));
+    }
     if (dayKey != sweetDayKey_) {
       sweetDayKey_ = dayKey;
       sweetKcalToday_ = 0.0f;
@@ -1129,6 +1144,8 @@ void MoonClockView::drawCare(unsigned long now) {
   const char* msg = nullptr;
   if (flushing) {
     msg = "あらら〜";
+  } else if (now < goalMsgUntilMs_ && !sick_) {
+    msg = "もくひょうたっせい！";
   } else if (sick_) {
     msg = "ぐったり…";
   } else if (hungry_) {
@@ -2890,7 +2907,7 @@ HitBox scaledPomoBox(int i) {
 void MoonClockView::swipe(int dir, unsigned long now) {
   (void)now;
   int p = static_cast<int>(page_);
-  p = (p + (dir > 0 ? 1 : 4)) % 5;  // endless: 1,2,3,4,5,1,2,...
+  p = (p + (dir > 0 ? 1 : 5)) % 6;  // endless: 1,2,3,4,5,6,1,2,...
   if (static_cast<Page>(p) != page_) {
     page_ = static_cast<Page>(p);
     alarmEditDay_ = -1;
@@ -2935,6 +2952,7 @@ void MoonClockView::pageTap(int32_t x, int32_t y, unsigned long now) {
   switch (page_) {
     case Page::Pomodoro: pomodoroTap(x, y, now); break;
     case Page::Alarm: alarmTap(x, y, now); break;
+    case Page::Steps: stepsTap(x, y, now); break;
     case Page::Dex: dexTap(x, y, now); break;
     case Page::Settings: settingsTap(x, y, now); break;
     default: break;
@@ -3122,14 +3140,103 @@ bool hitRect(const HitBox& b, int32_t x, int32_t y) {
 void MoonClockView::drawPageDots(int32_t y) {
   const int32_t cx = M5.Display.width() / 2;
   const int32_t gap = static_cast<int32_t>(16 * layoutScale());
-  for (int i = 0; i < 5; ++i) {
-    const int32_t x = cx + (i - 2) * gap;
+  for (int i = 0; i < 6; ++i) {
+    const int32_t x = cx + i * gap - (5 * gap) / 2;
     if (i == static_cast<int>(page_)) {
       canvas_.fillCircle(x, y, 4, canvas_.color565(240, 244, 250));
     } else {
       canvas_.fillCircle(x, y, 3, canvas_.color565(90, 98, 120));
     }
   }
+}
+
+
+// ---- Step goal and 7-day record page ---------------------------------------------
+namespace {
+const HitBox kGoalMinus = {88, 292, 90, 34};
+const HitBox kGoalPlus = {208, 292, 90, 34};
+}  // namespace
+
+void MoonClockView::stepsTap(int32_t x, int32_t y, unsigned long now) {
+  (void)now;
+  if (hitRect(kGoalMinus, x, y) && goalSteps_ > 1000) {
+    goalSteps_ -= 1000;
+    careDirty_ = true;
+  } else if (hitRect(kGoalPlus, x, y) && goalSteps_ < 30000) {
+    goalSteps_ += 1000;
+    careDirty_ = true;
+  }
+}
+
+void MoonClockView::drawStepsPage(unsigned long now) {
+  (void)now;
+  const uint16_t bg = canvas_.color565(16, 18, 30);
+  const uint16_t white = canvas_.color565(240, 244, 250);
+  const uint16_t dim = canvas_.color565(110, 118, 145);
+  const uint16_t accent = canvas_.color565(255, 214, 130);
+  const uint16_t barBlue = canvas_.color565(70, 130, 200);
+  const uint16_t track = canvas_.color565(34, 48, 72);
+  canvas_.fillSprite(bg);
+  const int32_t cx = M5.Display.width() / 2;
+  canvas_.setTextDatum(middle_center);
+  canvas_.setFont(&kJaFont16);
+  canvas_.setTextColor(dim);
+  canvas_.drawString("ほすう", cx, layoutY(46));
+
+  // Bars: the last 7 days (today at the right), with the goal as a dashed line.
+  uint32_t shown[7];
+  for (int i = 0; i < 7; ++i) shown[i] = (histValid_ & (1u << i)) ? hist7_[i] : 0;
+  if (stepsValid_) shown[6] = todaySteps_;
+  uint32_t top = goalSteps_;
+  for (int i = 0; i < 7; ++i) if (shown[i] > top) top = shown[i];
+  top = top + top / 5;  // headroom
+  const int32_t chartTop = layoutY(84);
+  const int32_t chartBottom = layoutY(214);
+  const int32_t chartH = chartBottom - chartTop;
+  const int32_t barW = static_cast<int32_t>(26 * layoutScale());
+  const int32_t pitch = static_cast<int32_t>(40 * layoutScale());
+  static const char* const kWd[7] = {"S", "M", "T", "W", "T", "F", "S"};
+  for (int i = 0; i < 7; ++i) {
+    const int32_t bx = cx + (i - 3) * pitch - barW / 2;
+    canvas_.fillRoundRect(bx, chartTop, barW, chartH, 4, track);
+    const int32_t bh = static_cast<int32_t>(static_cast<uint64_t>(shown[i]) * chartH / top);
+    const bool reached = shown[i] >= goalSteps_;
+    if (bh > 0) {
+      canvas_.fillRoundRect(bx, chartBottom - bh, barW, bh, 4, reached ? accent : barBlue);
+    }
+    if (i == 6) canvas_.drawRoundRect(bx - 1, chartTop - 1, barW + 2, chartH + 2, 4, white);
+    const int wd = (histTodayWd_ + i - 6 + 7) % 7;
+    canvas_.setFont(&fonts::Font2);
+    canvas_.setTextColor(i == 6 ? white : dim);
+    canvas_.drawString(kWd[wd], bx + barW / 2, chartBottom + 12);
+  }
+  const int32_t goalY = chartBottom - static_cast<int32_t>(static_cast<uint64_t>(goalSteps_) * chartH / top);
+  for (int32_t x = cx - 3 * pitch - barW; x < cx + 3 * pitch + barW; x += 8) {
+    canvas_.drawFastHLine(x, goalY, 4, canvas_.color565(255, 120, 120));
+  }
+
+  char t[24];
+  snprintf(t, sizeof(t), stepsValid_ ? "%u / %u" : "-- / %u",
+           static_cast<unsigned>(todaySteps_), static_cast<unsigned>(goalSteps_));
+  if (stepsValid_) {
+    snprintf(t, sizeof(t), "%u / %u", static_cast<unsigned>(todaySteps_), static_cast<unsigned>(goalSteps_));
+  } else {
+    snprintf(t, sizeof(t), "-- / %u", static_cast<unsigned>(goalSteps_));
+  }
+  canvas_.setFont(&fonts::Font4);
+  canvas_.setTextColor(todaySteps_ >= goalSteps_ && stepsValid_ ? accent : white);
+  canvas_.drawString(t, cx, layoutY(258));
+  auto btn = [&](const HitBox& hb, const char* label) {
+    const HitBox b = scaledRect(hb);
+    canvas_.fillRoundRect(b.x, b.y, b.w, b.h, 10, track);
+    canvas_.setFont(&fonts::Font2);
+    canvas_.setTextColor(white);
+    canvas_.drawString(label, b.x + b.w / 2, b.y + b.h / 2);
+  };
+  btn(kGoalMinus, "GOAL -1000");
+  btn(kGoalPlus, "GOAL +1000");
+  canvas_.setTextDatum(top_left);
+  drawPageDots(layoutY(346));
 }
 
 

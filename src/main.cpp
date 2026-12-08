@@ -6678,6 +6678,8 @@ void saveMoonCare() {
   p.putInt("pper", moonClockView.petPeriod());
   p.putBool("egg", moonClockView.egg());
   p.putUInt("dex32", moonClockView.dexSeen());
+  p.putUInt("goal", moonClockView.stepGoal());
+  p.putInt("gdone", moonClockView.goalDoneKey());
   p.putUChar("npet", static_cast<uint8_t>(moonClockView.nextPet()));
   p.putFloat("msum", moonClockView.moodSum());
   p.putFloat("mmin", moonClockView.moodMinutes());
@@ -6700,6 +6702,8 @@ void loadMoonCare() {
   if (!eggVer) petPeriod = -1;  // the period boundary moved to 22:00: start counting again
   const bool egg = eggVer && p.getBool("egg", false);
   const int nextPet = p.getUChar("npet", 0);
+  const uint32_t goalSteps = p.getUInt("goal", 6000);
+  const int32_t goalDone = p.getInt("gdone", -1);
   const uint32_t dexSeen = p.getUInt("dex32", p.getUShort("dex16", p.getUChar("dex", 0)));
   const bool petFixed = p.getBool("pfix", false);
   if (!petFixed) petIdx = 0;  // one-time: go back to Clawd as the home pet
@@ -6720,6 +6724,7 @@ void loadMoonCare() {
     w.end();
   }
   moonClockView.setEgg(egg, nextPet);
+  moonClockView.setGoal(goalSteps, goalDone);
   moonClockView.setDexSeen(dexSeen | 1UL);
   moonClockView.setPet(petIdx, petPeriod, moodSum, moodMin);
   moonClockView.setCare(mood, hungry, poop, sick, mealKey, pending, lastSweet, millis());
@@ -6771,6 +6776,32 @@ void updateMoonClockFrame(unsigned long now) {
   }
   const uint32_t unixUtc = streetPassController.estimatedUnix(now);
   moonClockView.setSteps(stepCounterController.todaySteps(), stepCounterController.todayValid());
+  {
+    // Last 7 days for the step record page (index 6 = today).
+    static unsigned long lastHistMs = 0;
+    if (now - lastHistMs >= 1000) {
+      lastHistMs = now;
+      uint32_t days[7] = {0, 0, 0, 0, 0, 0, 0};
+      uint8_t mask = 0;
+      int todayWd = 0;
+      if (stepCounterController.todayValid()) {
+        const uint32_t today = stepCounterController.currentActivityDay();
+        todayWd = static_cast<int>((today + 4) % 7);
+        for (int d = 1; d <= 6; ++d) {
+          if (today < static_cast<uint32_t>(d)) continue;
+          for (uint8_t i = 0; i < stepCounterController.historyCount(); ++i) {
+            const StepDayRecord* r = stepCounterController.recordAt(i);
+            if (r != nullptr && r->activityDay == today - d) {
+              days[6 - d] = r->steps;
+              mask |= static_cast<uint8_t>(1u << (6 - d));
+              break;
+            }
+          }
+        }
+      }
+      moonClockView.setStepHistory(days, mask, todayWd);
+    }
+  }
   {
     // Wi-Fi status for the settings page, refreshed once a second.
     static unsigned long lastNetInfoMs = 0;

@@ -82,6 +82,18 @@ public:
   }
   // Evolution egg: before the form changes the pet turns into an egg at bedtime;
   // touching it the next day makes it hatch in a puff of smoke.
+  // Daily step goal and the last 7 days (index 0 = six days ago ... 6 = today).
+  uint32_t stepGoal() const { return goalSteps_; }
+  int32_t goalDoneKey() const { return goalDoneKey_; }
+  void setGoal(uint32_t goal, int32_t doneKey) {
+    goalSteps_ = goal < 1000 ? 1000 : (goal > 30000 ? 30000 : goal);
+    goalDoneKey_ = doneKey;
+  }
+  void setStepHistory(const uint32_t* steps7, uint8_t validMask, int todayWeekday) {
+    for (int i = 0; i < 7; ++i) hist7_[i] = steps7[i];
+    histValid_ = validMask;
+    histTodayWd_ = static_cast<int8_t>(todayWeekday);
+  }
   // Pet encyclopedia: bit i is set once pet i has been met.
   uint32_t dexSeen() const { return dexSeen_; }
   void setDexSeen(uint32_t mask) { dexSeen_ = mask; }
@@ -138,7 +150,7 @@ public:
   }
 
   // ---- Pages (swipe): Clock - Pomodoro - Stopwatch - Settings ----------------------
-  enum class Page : uint8_t { Clock, Pomodoro, Alarm, Dex, Settings };
+  enum class Page : uint8_t { Clock, Pomodoro, Alarm, Steps, Dex, Settings };
   Page page() const { return page_; }
   // dir > 0: finger moved right (next page: Clock > Pomodoro > Stopwatch > Settings > Clock ...);
   // dir < 0: moved left (previous page).
@@ -206,6 +218,8 @@ private:
   void drawPomodoroPage(unsigned long now);
   void drawAlarmPage(unsigned long now);
   void drawDexPage(unsigned long now);
+  void drawStepsPage(unsigned long now);
+  void stepsTap(int32_t x, int32_t y, unsigned long now);
   void drawHero(unsigned long now, int hero, int32_t x, int32_t groundY, float lift,
                 float hopProgress, bool facingLeft, bool cheer, bool dizzy);
   void dexTap(int32_t x, int32_t y, unsigned long now);
@@ -259,6 +273,12 @@ private:
   unsigned long petBudgetMs_ = 0;
   int8_t petOverride_ = -1;   // settings-page test: show this pet instead of the real one
   bool sleepPreview_ = false;
+  uint32_t goalSteps_ = 6000;
+  int32_t goalDoneKey_ = -1;
+  unsigned long goalMsgUntilMs_ = 0;
+  uint32_t hist7_[7] = {0, 0, 0, 0, 0, 0, 0};
+  uint8_t histValid_ = 0;
+  int8_t histTodayWd_ = 0;
   uint32_t dexSeen_ = 0x01;
   int8_t dexSel_ = 0;
   uint8_t dexPage_ = 0;
