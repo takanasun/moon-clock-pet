@@ -10,6 +10,9 @@ static float computeSkyPhase(const tm& local);
 #include "MoonClockMoonTexture.h"
 #include "MoonClockRobot.h"
 #include "MoonClockPets.h"
+#include "MoonClockHero.h"
+#include "MoonClockPets2.h"
+#include "MoonClockPets3.h"
 #include "MoonClockSleep.h"
 #include "MoonClockSky.h"
 #include "config.h"
@@ -472,6 +475,10 @@ void MoonClockView::drawFrame(unsigned long now, uint32_t unixUtc, bool timeVali
     drawAlarmPage(now);
     return;
   }
+  if (page_ == Page::Dex) {
+    drawDexPage(now);
+    return;
+  }
   if (page_ == Page::Settings) {
     drawSettingsPage(now);
     return;
@@ -864,6 +871,10 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
     careDirty_ = true;
   }
 
+  if (!(dexSeen_ & (1UL << petIdx_))) {
+    dexSeen_ |= (1UL << petIdx_);
+    careDirty_ = true;
+  }
   bool daytime = true;
   if (timeValid) {
     tm local = {};
@@ -882,12 +893,27 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
       // 0 Clawd, 1 bunny, 2 blue bear, 3 sheep, 4 cream bear, 5 bat, 6 mushroom, 7 skull cat
       uint8_t evolved;
       if (avg <= 15.0f) {
-        evolved = 7;                                         // skull cat
+        evolved = (period & 1) ? 9 : 7;                     // purple jacket / skull cat
       } else if (avg <= 30.0f) {
         evolved = static_cast<uint8_t>(5 + (period & 1));   // bat / mushroom
       } else {
         // Clawd is home: even periods Clawd, odd periods a guest (bunny, robot, sheep, bear).
-        evolved = (period & 1) ? static_cast<uint8_t>(1 + ((period / 2) % 4)) : 0;
+        // bunny, robot, sheep, bear, red jacket, ghost, jellyfish, pudding, hedgehog, onigiri, tin robot
+        static const uint8_t kGuests[27] = {1,  2,  3,  4,  8,  10, 11, 12, 13, 14, 15, 16, 17, 18,
+                                            19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31};
+        evolved = 0;
+        if (period & 1) {
+          // Meet someone new first: take the next guest that is not in the book yet.
+          const int base = (period / 2) % 27;
+          evolved = kGuests[base];
+          for (int k = 0; k < 27; ++k) {
+            const uint8_t cand = kGuests[(base + k) % 27];
+            if (!(dexSeen_ & (1UL << cand))) {
+              evolved = cand;
+              break;
+            }
+          }
+        }
       }
       Serial.printf("[care] egg avgMood=%.1f -> next pet %d\n", avg, evolved);
       nextPet_ = evolved;
@@ -923,6 +949,23 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
       }
     }
   }
+  // At night (22:00-7:00) nothing goes wrong: no new poop, no hunger, no new sickness,
+  // and the timers that lead to sickness stand still.
+  static unsigned long lastCareNow = 0;
+  unsigned long careDt = now - lastCareNow;
+  lastCareNow = now;
+  if (careDt > 5000UL) careDt = 0;
+  const bool night = timeValid && !daytime;
+  if (night) {
+    if (hungry_) {
+      hungry_ = false;
+      careDirty_ = true;
+    }
+    if (poopCount_ > 0) poopMs_ += careDt;
+    if (poopDueMs_ != 0 && static_cast<long>(now - poopDueMs_) >= 0) {
+      poopDueMs_ = now + static_cast<unsigned long>(randomRange(30.0f, 90.0f) * 60000.0f);
+    }
+  }
   if (poopDueMs_ != 0 && static_cast<long>(now - poopDueMs_) >= 0) {
     poopDueMs_ = 0;
     if (poopCount_ < 3) {
@@ -938,7 +981,7 @@ void MoonClockView::careTick(unsigned long now, uint32_t unixUtc, bool timeValid
     poopDueMs_ = now + static_cast<unsigned long>(randomRange(40.0f, 90.0f) * 60000.0f);
   }
   const bool graceOver = sickGraceMs_ == 0 || now - sickGraceMs_ > 1800000UL;
-  if (!sick_ && graceOver &&
+  if (!sick_ && graceOver && !night &&
       ((poopCount_ > 0 && now - poopMs_ > kCareSickAfterMs) ||
        (hungry_ && now - hungryMs_ > kCareHungrySickMs))) {
     sick_ = true;
@@ -1744,6 +1787,14 @@ void MoonClockView::drawSweet(int type, int32_t x, int32_t y) {
   }
 }
 
+// Pets 1..7, 10..15 and 16..31 use the generic 64x45 palette images (8 and 9 are the jacket pets).
+static const ExtraPet* extraPetOf(int pet) {
+  if (pet >= 1 && pet <= kExtraPetCount) return &kExtraPets[pet - 1];
+  if (pet >= 10 && pet < 10 + kExtraPet2Count) return &kExtraPets2[pet - 10];
+  if (pet >= 16 && pet < 16 + kExtraPet3Count) return &kExtraPets3[pet - 16];
+  return nullptr;
+}
+
 void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
                                   float hopProgress, bool facingLeft) {
   const bool dizzy = now < dizzyUntilMs_;
@@ -1870,6 +1921,11 @@ void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
     return;
   }
 
+  if (shownPet() == 8 || shownPet() == 9) {
+    drawHero(now, shownPet() - 8, x, groundY, lift, hopProgress, facingLeft, cheer, dizzy);
+    return;
+  }
+
   if (sleeping_) {
     const int32_t sleepTop = groundY - kClawdHeight - static_cast<int32_t>(lroundf(lift));
     charX_ = x;
@@ -1908,7 +1964,7 @@ void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
 
   // Clawd image scaled (nearest) and rounded off as it gets heavier.
   const uint8_t shown = shownPet();
-  const ExtraPet* pet = shown > 0 && shown <= kExtraPetCount ? &kExtraPets[shown - 1] : nullptr;
+  const ExtraPet* pet = extraPetOf(shown);
   const uint8_t* petIdx = pet != nullptr ? (isRobot ? kRobotIdx[robotFrame] : pet->idx) : nullptr;
   const uint16_t* petPal = pet != nullptr ? (isRobot ? kRobotPal[robotFrame] : pet->pal) : nullptr;
   // The car picture faces left, so it is mirrored the other way round.
@@ -2041,6 +2097,81 @@ void MoonClockView::drawCharacter(unsigned long now, int32_t x, int32_t groundY,
       const int32_t sxx = headX + static_cast<int32_t>(lroundf(cosf(ang) * 24.0f));
       const int32_t syy = top - 6 + static_cast<int32_t>(lroundf(sinf(ang) * 6.0f));
       canvas_.fillCircle(sxx, syy, 2, canvas_.color565(255, 235, 110));
+    }
+  }
+}
+
+// Special pets (red / purple jacket): 8 expressions chosen from the pet's state.
+void MoonClockView::drawHero(unsigned long now, int hero, int32_t x, int32_t groundY, float lift,
+                             float hopProgress, bool facingLeft, bool cheer, bool dizzy) {
+  if (sleeping_) {
+    x = (hopMinX() + hopMaxX()) / 2;  // asleep: stays put
+    lift = 0.0f;
+  }
+  const bool eating = eatMs_ != 0 && now - eatMs_ < 1500;
+  const bool airborne = hopProgress > 0.15f && hopProgress < 0.85f;
+  // Now and then it dozes off or thinks for a few seconds while standing around.
+  if (now >= heroNextIdleMs_) {
+    heroIdleFrame_ = (random(2) == 0) ? 5 : 7;
+    heroIdleUntilMs_ = now + 4000 + static_cast<unsigned long>(random(3000));
+    heroNextIdleMs_ = heroIdleUntilMs_ + 15000 + static_cast<unsigned long>(random(30000));
+  }
+  int f = 0;
+  if (sleeping_) f = 5;
+  else if (sick_) f = 4;
+  else if (dizzy) f = 6;
+  else if (cheer || eating) f = 2;
+  else if (airborne) f = 1;
+  else if (mood_ < 20.0f) f = 3;
+  else if (now < heroIdleUntilMs_) f = heroIdleFrame_;
+
+  const int32_t top = groundY - kHeroH - static_cast<int32_t>(lroundf(lift));
+  charX_ = x;
+  charTop_ = top;
+  charW_ = kHeroW;
+  charH_ = kHeroH;
+  int32_t shadowRx = 26 - static_cast<int32_t>(lift * 0.2f);
+  if (shadowRx < 8) shadowRx = 8;
+  canvas_.fillEllipse(x + kHeroW / 2, groundY + 2, shadowRx, 4, canvas_.color565(40, 42, 52));
+  const uint8_t* idx = kHeroIdx[hero][f];
+  const uint16_t* pal = kHeroPal[hero][f];
+  for (int32_t row = 0; row < kHeroH; ++row) {
+    for (int32_t col = 0; col < kHeroW; ++col) {
+      const uint8_t ix = idx[row * kHeroW + (facingLeft ? kHeroW - 1 - col : col)];
+      if (ix != 0) canvas_.drawPixel(x + col, top + row, pal[ix]);
+    }
+  }
+  if (sleeping_) {
+    const int z = static_cast<int>((now / 700) % 4);
+    if (z > 0) {
+      char zz[4] = {'z', 'z', 'z', 0};
+      zz[z] = 0;
+      canvas_.setTextDatum(middle_left);
+      canvas_.setFont(&fonts::Font4);
+      canvas_.setTextColor(canvas_.color565(190, 200, 235));
+      canvas_.drawString(zz, x + kHeroW - 6, top + 8);
+      canvas_.setTextDatum(top_left);
+    }
+  }
+  if (popupMs_ != 0 && now - popupMs_ < 1400) {
+    const float t = static_cast<float>(now - popupMs_) / 1400.0f;
+    char text[16];
+    snprintf(text, sizeof(text), "+%dkcal", popupKcal_);
+    canvas_.setTextDatum(middle_center);
+    canvas_.setFont(&fonts::Font2);
+    canvas_.setTextColor(canvas_.color565(255, 190, 90));
+    canvas_.drawString(text, x + kHeroW / 2, top - 14 - static_cast<int32_t>(t * 22.0f));
+    canvas_.setTextDatum(top_left);
+  }
+  if (cheer) {
+    const float t = static_cast<float>(now - cheerStartMs_) / 1800.0f;
+    const uint16_t heart = canvas_.color565(255, 105, 150);
+    for (int k = 0; k < 3; ++k) {
+      const float tk = t * 1.6f - static_cast<float>(k) * 0.22f;
+      if (tk < 0.0f || tk > 1.0f) continue;
+      const int32_t hx = x + kHeroW / 2 + (k - 1) * 22 + static_cast<int32_t>(sinf(tk * 6.0f + k) * 4.0f);
+      const int32_t hy = top - 4 - static_cast<int32_t>(tk * 34.0f);
+      drawHeart(hx, hy, heart);
     }
   }
 }
@@ -2759,7 +2890,7 @@ HitBox scaledPomoBox(int i) {
 void MoonClockView::swipe(int dir, unsigned long now) {
   (void)now;
   int p = static_cast<int>(page_);
-  p = (p + (dir > 0 ? 1 : 3)) % 4;  // endless: 1,2,3,4,1,2,...
+  p = (p + (dir > 0 ? 1 : 4)) % 5;  // endless: 1,2,3,4,5,1,2,...
   if (static_cast<Page>(p) != page_) {
     page_ = static_cast<Page>(p);
     alarmEditDay_ = -1;
@@ -2804,6 +2935,7 @@ void MoonClockView::pageTap(int32_t x, int32_t y, unsigned long now) {
   switch (page_) {
     case Page::Pomodoro: pomodoroTap(x, y, now); break;
     case Page::Alarm: alarmTap(x, y, now); break;
+    case Page::Dex: dexTap(x, y, now); break;
     case Page::Settings: settingsTap(x, y, now); break;
     default: break;
   }
@@ -2990,14 +3122,140 @@ bool hitRect(const HitBox& b, int32_t x, int32_t y) {
 void MoonClockView::drawPageDots(int32_t y) {
   const int32_t cx = M5.Display.width() / 2;
   const int32_t gap = static_cast<int32_t>(16 * layoutScale());
-  for (int i = 0; i < 4; ++i) {
-    const int32_t x = cx + (i - 1) * gap - gap / 2;
+  for (int i = 0; i < 5; ++i) {
+    const int32_t x = cx + (i - 2) * gap;
     if (i == static_cast<int>(page_)) {
       canvas_.fillCircle(x, y, 4, canvas_.color565(240, 244, 250));
     } else {
       canvas_.fillCircle(x, y, 3, canvas_.color565(90, 98, 120));
     }
   }
+}
+
+
+// ---- Pet encyclopedia page -------------------------------------------------------
+namespace {
+constexpr int kDexCount = 32;
+constexpr int kDexPerPage = 16;
+const char* const kDexNames[kDexCount] = {"Clawd", "うさぎ", "ロボ", "ひつじ", "くま", "コウモリ", "キノコ", "ドクロねこ", "あかパーカー", "むらさきパーカー",
+                                        "ちびゴースト", "クラゲ", "プリン", "ハリネズミ", "おにぎり", "ブリキのロボット",
+                                        "みず H2O", "にさんかたんそ CO2", "ちっそ N2", "えんかすいそ HCl",
+                                        "すいさんかナトリウム NaOH", "アンモニア NH3", "ベンゼン C6H6",
+                                        "かさんかすいそ H2O2", "しゅうさんエステル", "しょうのう", "エタノール",
+                                        "オゾン O3", "フラーレン C60", "りゅうかすいそ H2S", "しょうさんカリウム", "すいしょう SiO2"};
+const char* dexHint(int i) {
+  if (i == 0) return "さいしょからいっしょ";
+  if (i == 5 || i == 6) return "3にちのきげんが30いかでしんか";
+  if (i == 7 || i == 9) return "3にちのきげんが15いかでしんか";
+  return "おせわがじょうずだとあえる";
+}
+const HitBox kDexPrev = {58, 26, 44, 36};
+const HitBox kDexNext = {284, 26, 44, 36};
+HitBox dexCell(int i) {
+  static const int16_t kCx[4] = {88, 158, 228, 298};
+  return {kCx[i % 4] - 34, 60 + (i / 4) * 50, 68, 46};
+}
+}  // namespace
+
+void MoonClockView::dexTap(int32_t x, int32_t y, unsigned long now) {
+  (void)now;
+  if (hitRect(kDexPrev, x, y) || hitRect(kDexNext, x, y)) {
+    dexPage_ = static_cast<uint8_t>((dexPage_ + 1) % ((kDexCount + kDexPerPage - 1) / kDexPerPage));
+    return;
+  }
+  for (int c = 0; c < kDexPerPage; ++c) {
+    const int i = dexPage_ * kDexPerPage + c;
+    if (i < kDexCount && hitRect(dexCell(c), x, y)) {
+      dexSel_ = static_cast<int8_t>(i);
+      return;
+    }
+  }
+}
+
+void MoonClockView::drawDexPage(unsigned long now) {
+  (void)now;
+  const uint16_t bg = canvas_.color565(16, 18, 30);
+  const uint16_t white = canvas_.color565(240, 244, 250);
+  const uint16_t dim = canvas_.color565(110, 118, 145);
+  const uint16_t accent = canvas_.color565(255, 214, 130);
+  const uint16_t track = canvas_.color565(28, 34, 56);
+  const uint16_t shadow = canvas_.color565(58, 64, 88);
+  canvas_.fillSprite(bg);
+  const int32_t cx = M5.Display.width() / 2;
+  int seen = 0;
+  for (int i = 0; i < kDexCount; ++i) {
+    if (dexSeen_ & (1UL << i)) ++seen;
+  }
+  canvas_.setTextDatum(middle_center);
+  canvas_.setFont(&kJaFont16);
+  canvas_.setTextColor(dim);
+  canvas_.drawString("ずかん", cx - static_cast<int32_t>(26 * layoutScale()), layoutY(46));
+  char cnt[12];
+  snprintf(cnt, sizeof(cnt), "%d/%d", seen, kDexCount);
+  canvas_.setFont(&fonts::Font2);
+  canvas_.setTextColor(accent);
+  canvas_.drawString(cnt, cx + static_cast<int32_t>(30 * layoutScale()), layoutY(46));
+
+  {
+    // Page arrows beside the title.
+    canvas_.setFont(&fonts::Font4);
+    canvas_.setTextColor(accent);
+    const HitBox pa = scaledRect(kDexPrev);
+    const HitBox na = scaledRect(kDexNext);
+    canvas_.drawString("<", pa.x + pa.w / 2, pa.y + pa.h / 2);
+    canvas_.drawString(">", na.x + na.w / 2, na.y + na.h / 2);
+  }
+  for (int c = 0; c < kDexPerPage; ++c) {
+    const int i = dexPage_ * kDexPerPage + c;
+    if (i >= kDexCount) break;
+    const HitBox r = scaledRect(dexCell(c));
+    const bool known = (dexSeen_ & (1UL << i)) != 0;
+    canvas_.fillRoundRect(r.x, r.y, r.w, r.h, 8, track);
+    if (i == dexSel_) {
+      canvas_.drawRoundRect(r.x, r.y, r.w, r.h, 8, accent);
+    }
+    if (i == 8 || i == 9) {
+      const int hero = i - 8;
+      const int32_t hs = r.h - 6 < kHeroH ? r.h - 6 : kHeroH;  // fit into the cell
+      const int32_t hl = r.x + (r.w - hs) / 2;
+      const int32_t ht = r.y + (r.h - hs) / 2;
+      for (int32_t row = 0; row < hs; ++row) {
+        for (int32_t col = 0; col < hs; ++col) {
+          const uint8_t ix = kHeroIdx[hero][0][(row * kHeroH / hs) * kHeroW + col * kHeroW / hs];
+          if (ix != 0) canvas_.drawPixel(hl + col, ht + row, known ? kHeroPal[hero][0][ix] : shadow);
+        }
+      }
+      continue;
+    }
+    const int32_t left = r.x + (r.w - kClawdWidth) / 2;
+    const int32_t top = r.y + (r.h - kClawdHeight) / 2;
+    const ExtraPet* ep = extraPetOf(i);
+    const uint8_t* idx = ep != nullptr ? ep->idx : nullptr;
+    const uint16_t* pal = ep != nullptr ? ep->pal : nullptr;
+    for (int32_t row = 0; row < kClawdHeight; ++row) {
+      for (int32_t col = 0; col < kClawdWidth; ++col) {
+        uint16_t px;
+        if (i == 0) {
+          px = kClawdPixels[row * kClawdWidth + col];
+        } else {
+          const uint8_t ix = idx[row * kClawdWidth + col];
+          px = ix == 0 ? 0xFFFF : pal[ix];
+        }
+        if (px == 0xFFFF) continue;
+        canvas_.drawPixel(left + col, top + row, known ? px : shadow);
+      }
+    }
+  }
+
+  const int sel = dexSel_ < 0 || dexSel_ >= kDexCount ? 0 : dexSel_;
+  const bool known = (dexSeen_ & (1UL << sel)) != 0;
+  canvas_.setFont(&kJaFont16);
+  canvas_.setTextColor(white);
+  canvas_.drawString(known ? kDexNames[sel] : "???", cx, layoutY(276));
+  canvas_.setTextColor(dim);
+  canvas_.drawString(dexHint(sel), cx, layoutY(300));
+  canvas_.setTextDatum(top_left);
+  drawPageDots(layoutY(334));
 }
 
 void MoonClockView::alarmTap(int32_t x, int32_t y, unsigned long now) {
@@ -3104,13 +3362,13 @@ void MoonClockView::settingsTap(int32_t x, int32_t y, unsigned long now) {
     careTestStep(now);
   } else if (hitRect(kPetTestBox, x, y)) {
     // Preview: pets 0..9 one by one, then the sleeping pose, then back to the real pet.
-    petTestStep_ = (petTestStep_ + 1) % 11;
-    if (petTestStep_ <= 7) {
+    petTestStep_ = (petTestStep_ + 1) % 35;
+    if (petTestStep_ <= 31) {
       petOverride_ = static_cast<int8_t>(petTestStep_);
       sleepPreview_ = false;
-    } else if (petTestStep_ == 8) {
+    } else if (petTestStep_ == 32) {
       sleepPreview_ = true;
-    } else if (petTestStep_ == 9) {
+    } else if (petTestStep_ == 33) {
       sleepPreview_ = false;
       eggPreview_ = true;  // touch the egg to see the hatching
       petOverride_ = -1;

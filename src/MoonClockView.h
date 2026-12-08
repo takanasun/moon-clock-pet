@@ -75,13 +75,16 @@ public:
   float moodSum() const { return moodSum_; }
   float moodMinutes() const { return moodMin_; }
   void setPet(int idx, int32_t period, float moodSum, float moodMin) {
-    petIdx_ = static_cast<uint8_t>(idx < 0 || idx > 7 ? 0 : idx);
+    petIdx_ = static_cast<uint8_t>(idx < 0 || idx > 31 ? 0 : idx);
     petPeriod_ = period;
     moodSum_ = moodSum;
     moodMin_ = moodMin;
   }
   // Evolution egg: before the form changes the pet turns into an egg at bedtime;
   // touching it the next day makes it hatch in a puff of smoke.
+  // Pet encyclopedia: bit i is set once pet i has been met.
+  uint32_t dexSeen() const { return dexSeen_; }
+  void setDexSeen(uint32_t mask) { dexSeen_ = mask; }
   bool egg() const { return egg_; }
   int nextPet() const { return nextPet_; }
   void setEgg(bool egg, int nextPet) {
@@ -135,7 +138,7 @@ public:
   }
 
   // ---- Pages (swipe): Clock - Pomodoro - Stopwatch - Settings ----------------------
-  enum class Page : uint8_t { Clock, Pomodoro, Alarm, Settings };
+  enum class Page : uint8_t { Clock, Pomodoro, Alarm, Dex, Settings };
   Page page() const { return page_; }
   // dir > 0: finger moved right (next page: Clock > Pomodoro > Stopwatch > Settings > Clock ...);
   // dir < 0: moved left (previous page).
@@ -202,6 +205,10 @@ private:
   void drawLeafPile(int percent);
   void drawPomodoroPage(unsigned long now);
   void drawAlarmPage(unsigned long now);
+  void drawDexPage(unsigned long now);
+  void drawHero(unsigned long now, int hero, int32_t x, int32_t groundY, float lift,
+                float hopProgress, bool facingLeft, bool cheer, bool dizzy);
+  void dexTap(int32_t x, int32_t y, unsigned long now);
   void drawAlarmOverlay(unsigned long now);
   void drawSettingsPage(unsigned long now);
   void drawPageDots(int32_t y);
@@ -252,6 +259,12 @@ private:
   unsigned long petBudgetMs_ = 0;
   int8_t petOverride_ = -1;   // settings-page test: show this pet instead of the real one
   bool sleepPreview_ = false;
+  uint32_t dexSeen_ = 0x01;
+  int8_t dexSel_ = 0;
+  uint8_t dexPage_ = 0;
+  unsigned long heroIdleUntilMs_ = 0;  // random doze / thinking pose
+  unsigned long heroNextIdleMs_ = 0;
+  uint8_t heroIdleFrame_ = 0;
   bool egg_ = false;           // turned into an egg, waiting to hatch
   bool eggPreview_ = false;    // settings-page test
   bool eggReady_ = false;      // daytime: a touch may hatch it
