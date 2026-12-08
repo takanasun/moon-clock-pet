@@ -9722,7 +9722,12 @@ void updateTouch(unsigned long now) {
   }
 
   if (moonClockView.alarmRinging()) {
-    return;  // the alarm is stopped by the loop on touch
+    if (touch.wasPressed()) {
+      const int r = moonClockView.alarmOverlayTap(touch.x, touch.y);
+      if (r == 1) moonClockView.snoozeAlarm(now);
+      else if (r == 2) moonClockView.dismissAlarm();
+    }
+    return;
   }
 
   if (moonClockView.timeEditing()) {
@@ -10413,8 +10418,10 @@ void loop() {
       setDisplayOn(true);
     }
     if (moonClockView.alarmRinging()) {
-      if (M5.BtnA.isPressed() || M5.BtnB.isPressed() || M5.Touch.getCount() > 0) {
-        moonClockView.dismissAlarm();
+      if (M5.BtnB.isPressed()) {
+        moonClockView.dismissAlarm();  // B: stop
+      } else if (M5.BtnA.isPressed()) {
+        moonClockView.snoozeAlarm(now);  // A: snooze 5 minutes
       } else if (moonClockView.alarmBeepDue(now)) {
         pulseHaptic(200, 700, now);
         audioController.playAlarm();

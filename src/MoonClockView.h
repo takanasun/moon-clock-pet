@@ -125,7 +125,20 @@ public:
   bool takeAlarmAlert() { const bool a = alarmAlert_; alarmAlert_ = false; return a; }
   // True when the next beep of a ringing alarm is due (every ~2.8 s, up to 60 s).
   bool alarmBeepDue(unsigned long now);
-  void dismissAlarm() { alarmRinging_ = false; }
+  void dismissAlarm() {
+    alarmRinging_ = false;
+    alarmSnoozing_ = false;
+    snoozeCount_ = 0;
+  }
+  // Snooze: ring again in 5 minutes.
+  void snoozeAlarm(unsigned long now) {
+    alarmRinging_ = false;
+    alarmSnoozing_ = true;
+    snoozeUntilMs_ = now + 300000UL;
+    if (snoozeCount_ < 99) ++snoozeCount_;
+  }
+  // Touch on the ringing screen: 1 = snooze, 2 = stop, 0 = neither.
+  int alarmOverlayTap(int32_t x, int32_t y) const;
   bool takeCareAlert() { const bool a = careAlert_; careAlert_ = false; return a; }
   // Today's step count; 300 steps burn 100 kcal of Clawd's eaten calories.
   void setSteps(uint32_t steps, bool valid);
@@ -150,7 +163,7 @@ public:
   }
 
   // ---- Pages (swipe): Clock - Pomodoro - Stopwatch - Settings ----------------------
-  enum class Page : uint8_t { Clock, Pomodoro, Alarm, Steps, Dex, Settings };
+  enum class Page : uint8_t { Clock, Pomodoro, Alarm, Steps, Games, Dex, Settings };
   Page page() const { return page_; }
   // dir > 0: finger moved right (next page: Clock > Pomodoro > Stopwatch > Settings > Clock ...);
   // dir < 0: moved left (previous page).
@@ -219,6 +232,9 @@ private:
   void drawAlarmPage(unsigned long now);
   void drawDexPage(unsigned long now);
   void drawStepsPage(unsigned long now);
+  void drawGamesPage(unsigned long now);
+  void gamesTap(int32_t x, int32_t y, unsigned long now);
+  void awardGameMood(float points);
   void stepsTap(int32_t x, int32_t y, unsigned long now);
   void drawHero(unsigned long now, int hero, int32_t x, int32_t groundY, float lift,
                 float hopProgress, bool facingLeft, bool cheer, bool dizzy);
@@ -273,6 +289,23 @@ private:
   unsigned long petBudgetMs_ = 0;
   int8_t petOverride_ = -1;   // settings-page test: show this pet instead of the real one
   bool sleepPreview_ = false;
+  bool alarmSnoozing_ = false;
+  unsigned long snoozeUntilMs_ = 0;
+  uint8_t snoozeCount_ = 0;
+  // Mini games (0 menu, 1 rock-paper-scissors + look-that-way, 2 timing jump).
+  uint8_t gameMode_ = 0;
+  uint8_t gPhase_ = 0;
+  unsigned long gStateMs_ = 0;
+  int8_t gUserHand_ = 0, gPetHand_ = 0, gJankenRes_ = 0;
+  int8_t gUserDir_ = 0, gPetDir_ = 0;
+  const char* gMsg_ = nullptr;
+  uint8_t gJPhase_ = 0;
+  int gJScore_ = 0, gJBest_ = 0;
+  float gJObsX_ = 0.0f;
+  bool gJObsScored_ = false;
+  unsigned long gJLastMs_ = 0, gJJumpMs_ = 0;
+  float gameBudget_ = 6.0f;
+  unsigned long gameBudgetMs_ = 0;
   uint32_t goalSteps_ = 6000;
   int32_t goalDoneKey_ = -1;
   unsigned long goalMsgUntilMs_ = 0;

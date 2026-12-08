@@ -475,6 +475,10 @@ void MoonClockView::drawFrame(unsigned long now, uint32_t unixUtc, bool timeVali
     drawAlarmPage(now);
     return;
   }
+  if (page_ == Page::Games) {
+    drawGamesPage(now);
+    return;
+  }
   if (page_ == Page::Steps) {
     drawStepsPage(now);
     return;
@@ -2907,10 +2911,15 @@ HitBox scaledPomoBox(int i) {
 void MoonClockView::swipe(int dir, unsigned long now) {
   (void)now;
   int p = static_cast<int>(page_);
-  p = (p + (dir > 0 ? 1 : 5)) % 6;  // endless: 1,2,3,4,5,6,1,2,...
+  p = (p + (dir > 0 ? 1 : 6)) % 7;  // endless
   if (static_cast<Page>(p) != page_) {
     page_ = static_cast<Page>(p);
     alarmEditDay_ = -1;
+    if (page_ != Page::Games) {
+      gameMode_ = 0;
+      gJPhase_ = 0;
+      gPhase_ = 0;
+    }
     lastFrameMs_ = 0;
     Serial.printf("[moon] page=%d\n", p);
   }
@@ -2953,6 +2962,7 @@ void MoonClockView::pageTap(int32_t x, int32_t y, unsigned long now) {
     case Page::Pomodoro: pomodoroTap(x, y, now); break;
     case Page::Alarm: alarmTap(x, y, now); break;
     case Page::Steps: stepsTap(x, y, now); break;
+    case Page::Games: gamesTap(x, y, now); break;
     case Page::Dex: dexTap(x, y, now); break;
     case Page::Settings: settingsTap(x, y, now); break;
     default: break;
@@ -3140,14 +3150,272 @@ bool hitRect(const HitBox& b, int32_t x, int32_t y) {
 void MoonClockView::drawPageDots(int32_t y) {
   const int32_t cx = M5.Display.width() / 2;
   const int32_t gap = static_cast<int32_t>(16 * layoutScale());
-  for (int i = 0; i < 6; ++i) {
-    const int32_t x = cx + i * gap - (5 * gap) / 2;
+  for (int i = 0; i < 7; ++i) {
+    const int32_t x = cx + i * gap - (6 * gap) / 2;
     if (i == static_cast<int>(page_)) {
       canvas_.fillCircle(x, y, 4, canvas_.color565(240, 244, 250));
     } else {
       canvas_.fillCircle(x, y, 3, canvas_.color565(90, 98, 120));
     }
   }
+}
+
+
+// ---- Mini games --------------------------------------------------------------------
+namespace {
+const HitBox kGameBtnA = {83, 126, 220, 50};
+const HitBox kGameBtnB = {83, 196, 220, 50};
+const HitBox kGameBack = {150, 324, 86, 30};
+const HitBox kHandBox[3] = {{53, 270, 80, 44}, {153, 270, 80, 44}, {253, 270, 80, 44}};
+const HitBox kDirBox[4] = {{163, 214, 60, 40}, {163, 312, 60, 40}, {93, 262, 60, 40}, {233, 262, 60, 40}};  // up down left right
+const char* const kHandName[3] = {"グー", "チョキ", "パー"};
+const char* const kDirName[4] = {"うえ", "した", "ひだり", "みぎ"};
+constexpr unsigned long kJumpMs = 650;
+}  // namespace
+
+void MoonClockView::awardGameMood(float points) {
+  const unsigned long now = millis();
+  if (gameBudgetMs_ == 0) gameBudgetMs_ = now;
+  gameBudget_ += static_cast<float>(now - gameBudgetMs_) / 300000.0f;  // +1 per 5 min
+  gameBudgetMs_ = now;
+  if (gameBudget_ > 6.0f) gameBudget_ = 6.0f;
+  const float take = points < gameBudget_ ? points : gameBudget_;
+  if (take <= 0.0f) return;
+  gameBudget_ -= take;
+  mood_ = mood_ + take > 100.0f ? 100.0f : mood_ + take;
+  careDirty_ = true;
+}
+
+void MoonClockView::gamesTap(int32_t x, int32_t y, unsigned long now) {
+  if (gameMode_ == 0) {
+    if (hitRect(kGameBtnA, x, y)) {
+      gameMode_ = 1;
+      gPhase_ = 0;
+      gMsg_ = "じゃんけん…";
+    } else if (hitRect(kGameBtnB, x, y)) {
+      gameMode_ = 2;
+      gJPhase_ = 0;
+      gJScore_ = 0;
+    }
+    return;
+  }
+  if (hitRect(kGameBack, x, y) && !(gameMode_ == 2 && gJPhase_ == 1)) {
+    gameMode_ = 0;
+    return;
+  }
+  if (gameMode_ == 1) {
+    if (gPhase_ == 0) {
+      for (int i = 0; i < 3; ++i) {
+        if (hitRect(kHandBox[i], x, y)) {
+          gUserHand_ = static_cast<int8_t>(i);
+          gPetHand_ = static_cast<int8_t>(random(3));
+          const int d = (gPetHand_ - gUserHand_ + 3) % 3;
+          gJankenRes_ = d == 0 ? 0 : (d == 1 ? 1 : -1);  // rock beats scissors beats paper beats rock
+          gPhase_ = 1;
+          gStateMs_ = now;
+          return;
+        }
+      }
+    } else if (gPhase_ == 2) {
+      for (int i = 0; i < 4; ++i) {
+        if (hitRect(kDirBox[i], x, y)) {
+          gUserDir_ = static_cast<int8_t>(i);
+          gPetDir_ = static_cast<int8_t>(random(4));
+          gPhase_ = 3;
+          gStateMs_ = now;
+          return;
+        }
+      }
+    }
+  } else if (gameMode_ == 2) {
+    if (gJPhase_ == 0 || gJPhase_ == 2) {
+      if (gJPhase_ == 2 && now - gStateMs_ < 700) return;  // do not restart by accident
+      gJPhase_ = 1;
+      gJScore_ = 0;
+      gJObsX_ = static_cast<float>(M5.Display.width()) + 20.0f;
+      gJObsScored_ = false;
+      gJLastMs_ = now;
+      gJJumpMs_ = 0;
+    } else if (gJPhase_ == 1 && (gJJumpMs_ == 0 || now - gJJumpMs_ > kJumpMs)) {
+      gJJumpMs_ = now;
+    }
+  }
+}
+
+void MoonClockView::drawGamesPage(unsigned long now) {
+  const uint16_t bg = canvas_.color565(16, 18, 30);
+  const uint16_t white = canvas_.color565(240, 244, 250);
+  const uint16_t dim = canvas_.color565(110, 118, 145);
+  const uint16_t accent = canvas_.color565(255, 214, 130);
+  const uint16_t track = canvas_.color565(34, 48, 72);
+  canvas_.fillSprite(bg);
+  const int32_t W = M5.Display.width();
+  const int32_t cx = W / 2;
+  canvas_.setTextDatum(middle_center);
+  auto button = [&](const HitBox& hb, const char* label, uint16_t fill, bool ja) {
+    const HitBox b = scaledRect(hb);
+    canvas_.fillRoundRect(b.x, b.y, b.w, b.h, 10, fill);
+    canvas_.setFont(ja ? static_cast<const lgfx::IFont*>(&kJaFont16) : static_cast<const lgfx::IFont*>(&fonts::Font2));
+    canvas_.setTextColor(white);
+    canvas_.drawString(label, b.x + b.w / 2, b.y + b.h / 2);
+  };
+  auto arrow = [&](int32_t ax, int32_t ay, int dir, int32_t sz, uint16_t col) {
+    switch (dir) {
+      case 0: canvas_.fillTriangle(ax, ay - sz, ax - sz, ay + sz, ax + sz, ay + sz, col); break;
+      case 1: canvas_.fillTriangle(ax, ay + sz, ax - sz, ay - sz, ax + sz, ay - sz, col); break;
+      case 2: canvas_.fillTriangle(ax - sz, ay, ax + sz, ay - sz, ax + sz, ay + sz, col); break;
+      default: canvas_.fillTriangle(ax + sz, ay, ax - sz, ay - sz, ax - sz, ay + sz, col); break;
+    }
+  };
+  auto drawPet = [&](int32_t groundY, float hp) {
+    const bool wasSleeping = sleeping_;
+    sleeping_ = false;
+    drawCharacter(now, cx - 32, groundY, hp, false);
+    sleeping_ = wasSleeping;
+  };
+  auto bubble = [&](const char* msg, int32_t by) {
+    canvas_.setFont(&kJaFont16);
+    const int32_t w = canvas_.textWidth(msg) + 18;
+    canvas_.fillRoundRect(cx - w / 2, by, w, 26, 10, canvas_.color565(255, 255, 255));
+    canvas_.setTextColor(canvas_.color565(40, 45, 70));
+    canvas_.drawString(msg, cx, by + 13);
+  };
+
+  if (gameMode_ == 0) {
+    canvas_.setFont(&kJaFont16);
+    canvas_.setTextColor(dim);
+    canvas_.drawString("ミニゲーム", cx, layoutY(70));
+    button(kGameBtnA, "あっちむいてホイ", track, true);
+    button(kGameBtnB, "タイミングジャンプ", track, true);
+    canvas_.setFont(&kJaFont16);
+    canvas_.setTextColor(dim);
+    canvas_.drawString("かつときげんがあがるよ", cx, layoutY(278));
+    canvas_.setTextDatum(top_left);
+    drawPageDots(layoutY(346));
+    return;
+  }
+
+  if (gameMode_ == 1) {
+    const unsigned long el = now - gStateMs_;
+    // Phase changes driven by time.
+    if (gPhase_ == 1 && el >= 1300) {
+      if (gJankenRes_ == 0) {
+        gPhase_ = 0;
+        gMsg_ = "あいこで…";
+      } else {
+        gPhase_ = 2;
+        gMsg_ = gJankenRes_ > 0 ? "ゆびさして！" : "どっちむく？";
+      }
+      gStateMs_ = now;
+    } else if (gPhase_ == 3 && el >= 1900) {
+      const bool hit = gUserDir_ == gPetDir_;
+      if (hit && gJankenRes_ > 0) {
+        awardGameMood(4.0f);
+        cheerStartMs_ = now;
+        cheerUntilMs_ = now + 2500;
+      }
+      gPhase_ = 0;
+      gMsg_ = "もういちど！";
+      gStateMs_ = now;
+    }
+    float hp = 0.0f;
+    if (now < cheerUntilMs_) hp = static_cast<float>(now % 700) / 700.0f;
+    drawPet(layoutY(150), hp);
+    canvas_.setTextColor(white);
+    // Status line.
+    char line[48];
+    const char* shown = gMsg_ != nullptr ? gMsg_ : "";
+    if (gPhase_ == 1) {
+      snprintf(line, sizeof(line), "ぼくは%s！", kHandName[gPetHand_]);
+      bubble(line, layoutY(176));
+      const char* res = gJankenRes_ > 0 ? "きみのかち！" : (gJankenRes_ < 0 ? "ぼくのかち！" : "あいこ！");
+      bubble(res, layoutY(212));
+    } else if (gPhase_ == 3) {
+      const bool hit = gUserDir_ == gPetDir_;
+      snprintf(line, sizeof(line), "%sをむいた！", kDirName[gPetDir_]);
+      bubble(line, layoutY(176));
+      arrow(cx, layoutY(236), gPetDir_, 10, accent);
+      const char* res;
+      if (hit && gJankenRes_ > 0) res = "あたり！やったー";
+      else if (hit && gJankenRes_ < 0) res = "ざんねん…まけ";
+      else res = gJankenRes_ > 0 ? "はずれ…" : "セーフ！";
+      bubble(res, layoutY(262));
+    } else {
+      bubble(shown, layoutY(176));
+      if (gPhase_ == 0) {
+        for (int i = 0; i < 3; ++i) button(kHandBox[i], kHandName[i], track, true);
+      } else if (gPhase_ == 2) {
+        for (int i = 0; i < 4; ++i) {
+          const HitBox b = scaledRect(kDirBox[i]);
+          canvas_.fillRoundRect(b.x, b.y, b.w, b.h, 10, track);
+          arrow(b.x + b.w / 2, b.y + b.h / 2, i, 9, white);
+        }
+      }
+    }
+    button(kGameBack, "もどる", canvas_.color565(50, 56, 84), true);
+    canvas_.setTextDatum(top_left);
+    return;
+  }
+
+  // Timing jump: tap to jump over the posts that slide in from the right.
+  const int32_t groundY = layoutY(250);
+  const int32_t petCx = layoutX(120);
+  if (gJPhase_ == 1) {
+    const float dt = static_cast<float>(now - gJLastMs_) / 1000.0f;
+    gJLastMs_ = now;
+    const float speed = 150.0f + 14.0f * static_cast<float>(gJScore_);
+    gJObsX_ -= (speed > 330.0f ? 330.0f : speed) * dt;
+    float lift = 0.0f;
+    if (gJJumpMs_ != 0 && now - gJJumpMs_ < kJumpMs) {
+      const float p = static_cast<float>(now - gJJumpMs_) / static_cast<float>(kJumpMs);
+      lift = 4.0f * 40.0f * p * (1.0f - p);
+    }
+    if (gJObsX_ < petCx - 40 && !gJObsScored_) {
+      gJObsScored_ = true;
+      ++gJScore_;
+    }
+    if (gJObsX_ > petCx - 14 && gJObsX_ < petCx + 14 && lift < 10.0f) {
+      gJPhase_ = 2;
+      gStateMs_ = now;
+      if (gJScore_ > gJBest_) gJBest_ = gJScore_;
+      awardGameMood(static_cast<float>(gJScore_ / 3 > 5 ? 5 : gJScore_ / 3));
+      Serial.printf("[game] jump score %d\n", gJScore_);
+    }
+    if (gJObsX_ < -12) {
+      gJObsX_ = static_cast<float>(W) + 20.0f + static_cast<float>(random(120));
+      gJObsScored_ = false;
+    }
+  }
+  float hp = 0.0f;
+  if (gJJumpMs_ != 0 && now - gJJumpMs_ < kJumpMs) hp = static_cast<float>(now - gJJumpMs_) / static_cast<float>(kJumpMs);
+  drawPet(groundY, hp);
+  // Ground and the post.
+  canvas_.drawFastHLine(layoutX(40), groundY + 6, layoutX(346) - layoutX(40), canvas_.color565(90, 98, 120));
+  if (gJPhase_ != 0) {
+    const int32_t ox = static_cast<int32_t>(gJObsX_);
+    if (ox > -12 && ox < W + 12) {
+      canvas_.fillRect(ox - 4, groundY - 16, 8, 22, canvas_.color565(220, 70, 60));
+      canvas_.fillRect(ox - 4, groundY - 16, 8, 5, accent);
+    }
+  }
+  canvas_.setFont(&fonts::Font4);
+  canvas_.setTextColor(accent);
+  char sc[24];
+  snprintf(sc, sizeof(sc), "SCORE %d", gJScore_);
+  canvas_.drawString(sc, cx, layoutY(70));
+  canvas_.setFont(&fonts::Font2);
+  canvas_.setTextColor(dim);
+  snprintf(sc, sizeof(sc), "BEST %d", gJBest_);
+  canvas_.drawString(sc, cx, layoutY(98));
+  canvas_.setFont(&kJaFont16);
+  canvas_.setTextColor(white);
+  if (gJPhase_ == 0) {
+    bubble("タップでスタート！", layoutY(150));
+  } else if (gJPhase_ == 2) {
+    bubble("ぶつかった…もういちど？", layoutY(150));
+  }
+  button(kGameBack, "もどる", canvas_.color565(50, 56, 84), true);
+  canvas_.setTextDatum(top_left);
 }
 
 
@@ -3245,7 +3513,7 @@ namespace {
 constexpr int kDexCount = 32;
 constexpr int kDexPerPage = 16;
 const char* const kDexNames[kDexCount] = {"Clawd", "うさぎ", "ロボ", "ひつじ", "くま", "コウモリ", "キノコ", "ドクロねこ", "あかパーカー", "むらさきパーカー",
-                                        "ちびゴースト", "クラゲ", "プリン", "ハリネズミ", "おにぎり", "ブリキのロボット",
+                                        "ちびゴースト", "レッサーパンダ", "プリン", "ハリネズミ", "おにぎり", "ブリキのロボット",
                                         "みず H2O", "にさんかたんそ CO2", "ちっそ N2", "えんかすいそ HCl",
                                         "すいさんかナトリウム NaOH", "アンモニア NH3", "ベンゼン C6H6",
                                         "かさんかすいそ H2O2", "しゅうさんエステル", "しょうのう", "エタノール",
@@ -3407,6 +3675,14 @@ void MoonClockView::alarmTap(int32_t x, int32_t y, unsigned long now) {
 }
 
 void MoonClockView::alarmTick(unsigned long now, uint32_t unixUtc, bool timeValid) {
+  if (alarmSnoozing_ && static_cast<long>(now - snoozeUntilMs_) >= 0) {
+    alarmSnoozing_ = false;
+    alarmRinging_ = true;
+    alarmAlert_ = true;
+    alarmRingStartMs_ = now;
+    alarmLastBeepMs_ = 0;
+    Serial.println("[alarm] ringing again after snooze");
+  }
   if (!timeValid) return;
   tm local = {};
   const time_t localRaw = static_cast<time_t>(
@@ -3421,6 +3697,8 @@ void MoonClockView::alarmTick(unsigned long now, uint32_t unixUtc, bool timeVali
     alarmRingStartMs_ = now;
     alarmLastBeepMs_ = 0;
     alarmRingDay_ = static_cast<uint8_t>(local.tm_wday % 7);
+    alarmSnoozing_ = false;
+    snoozeCount_ = 0;
     Serial.printf("[alarm] ringing %02d:%02d\n", a.hour, a.minute);
   }
 }
@@ -3438,22 +3716,63 @@ bool MoonClockView::alarmBeepDue(unsigned long now) {
   return false;
 }
 
+namespace {
+const HitBox kSnoozeBtn = {56, 296, 130, 42};
+const HitBox kStopBtn = {200, 296, 130, 42};
+}  // namespace
+
+int MoonClockView::alarmOverlayTap(int32_t x, int32_t y) const {
+  if (hitRect(kSnoozeBtn, x, y)) return 1;
+  if (hitRect(kStopBtn, x, y)) return 2;
+  return 0;
+}
+
 void MoonClockView::drawAlarmOverlay(unsigned long now) {
   const bool flash = (now / 450) % 2 == 0;
-  canvas_.fillSprite(flash ? canvas_.color565(255, 150, 40) : canvas_.color565(40, 24, 10));
+  canvas_.fillSprite(flash ? canvas_.color565(255, 170, 70) : canvas_.color565(70, 40, 16));
   const int32_t cx = M5.Display.width() / 2;
-  const uint16_t fg = flash ? canvas_.color565(40, 24, 10) : canvas_.color565(255, 190, 90);
+  const uint16_t fg = flash ? canvas_.color565(50, 28, 10) : canvas_.color565(255, 200, 110);
   const AlarmSlot& a = alarms_[alarmRingDay_ % 7];
   char t[8];
   snprintf(t, sizeof(t), "%02d:%02d", a.hour, a.minute);
   canvas_.setTextDatum(middle_center);
   canvas_.setTextColor(fg);
-  canvas_.setFont(&fonts::Font4);
-  canvas_.drawString("ALARM", cx, layoutY(110));
   canvas_.setFont(&fonts::Font7);
-  canvas_.drawString(t, cx, layoutY(190));
+  canvas_.drawString(t, cx, layoutY(70));
+  // The pet hops around to wake you up.
+  const float hp = static_cast<float>(now % 600) / 600.0f;
+  const bool wasSleeping = sleeping_;
+  sleeping_ = false;
+  const int32_t groundY = layoutY(236);
+  drawCharacter(now, cx - 32, groundY, hp, (now / 1800) % 2 == 0);
+  sleeping_ = wasSleeping;
+  // Speech bubble.
+  {
+    const char* msg = (now / 900) % 2 == 0 ? "おきて〜！" : "あさだよ〜！";
+    canvas_.setFont(&kJaFont16);
+    const int32_t w = canvas_.textWidth(msg) + 18;
+    const int32_t h = 26;
+    const int32_t bx = cx - w / 2;
+    const int32_t by = layoutY(122);
+    canvas_.fillRoundRect(bx, by, w, h, 10, canvas_.color565(255, 255, 255));
+    canvas_.drawRoundRect(bx, by, w, h, 10, canvas_.color565(70, 80, 110));
+    canvas_.setTextColor(canvas_.color565(40, 45, 70));
+    canvas_.drawString(msg, cx, by + h / 2);
+  }
+  auto btn = [&](const HitBox& hb, const char* label, uint16_t fill, uint16_t tc) {
+    const HitBox b = scaledRect(hb);
+    canvas_.fillRoundRect(b.x, b.y, b.w, b.h, 12, fill);
+    canvas_.setFont(&fonts::Font4);
+    canvas_.setTextColor(tc);
+    canvas_.drawString(label, b.x + b.w / 2, b.y + b.h / 2);
+  };
+  char sn[16];
+  snprintf(sn, sizeof(sn), snoozeCount_ > 0 ? "SNOOZE %d" : "SNOOZE", snoozeCount_);
+  btn(kSnoozeBtn, sn, canvas_.color565(60, 90, 150), canvas_.color565(240, 244, 250));
+  btn(kStopBtn, "STOP", canvas_.color565(210, 60, 50), canvas_.color565(255, 255, 255));
   canvas_.setFont(&fonts::Font2);
-  canvas_.drawString("TAP OR PRESS A KEY TO STOP", cx, layoutY(272));
+  canvas_.setTextColor(fg);
+  canvas_.drawString("A: SNOOZE   B: STOP", cx, layoutY(352));
   canvas_.setTextDatum(top_left);
 }
 

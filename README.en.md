@@ -11,7 +11,8 @@ The Claude Code mascot "Clawd" hops on the moon, and how well you care for it sh
   The evening before a change (22:00) the pet turns into an egg, and touching it the next day hatches it in a puff of smoke.
 - **Step goal**: a daily goal (6000 by default, adjustable) and a 7-day bar chart. Reaching it cheers the pet up and raises its mood.
 - **Encyclopedia**: records every pet you have met (32 in total); the ones you have not met yet show as silhouettes.
-- **Alarm**: a time and ON/OFF setting for each day, Sunday to Saturday.
+- **Alarm**: a time and ON/OFF setting for each day, Sunday to Saturday. The pet hops to wake you up, and there is a 5-minute snooze.
+- **Mini games**: rock-paper-scissors with a "look that way" round, and a timing jump. Winning raises the mood.
 - **Quiet nights**: from 22:00 to 7:00 no new poop, hunger, or sickness appears.
 - **Power saving**: the screen turns off after 20 seconds (not while charging) and wakes when you pick the device up and hold it level.
 
