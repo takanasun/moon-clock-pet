@@ -51,7 +51,7 @@ M5Stack StopWatch（円形AMOLED）向けに、月齢時計とペット育成を
 | ボタンB | 画面のON/OFF |
 | A+B を1秒長押し | 情報画面の表示/非表示 |
 | 左右スワイプ | ページ切替（時計、ポモドーロ、アラーム、歩数、ゲーム、ずかん、設定） |
-| 設定ページ | SET TIME、RESET BODY、WI-FI RECONNECT、RESET MOOD、CARE TEST、PET TEST |
+| 設定ページ | SET TIME、RESET BODY、WI-FI RECONNECT、RESET MOOD、CARE / PET / EVENT（動作確認用） |
 
 時刻合わせは設定ページの SET TIME から行います。
 

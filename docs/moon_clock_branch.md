@@ -13,6 +13,8 @@ It is forked from Corvelis/stackchan-pet-fw.
 - **Encyclopedia**: open it by swiping. It records every pet you have met; tap one for its name and a hint. Use the "<" and ">" beside the title to change page.
 - **Care**: hungry at 7, 12, and 18 o'clock; up to 3 poops; food, toilet, and medicine buttons. Mood (0-100) shows as body colour (black, purple, orange, yellow, pink from worst to best). Over 350 kcal of sweets a day fattens the pet and lowers mood. 200 steps give +1 mood, and petting raises it. State is saved on the device. From 22:00 to 7:00 no new poop, hunger, or sickness appears.
 - **Alarm**: time and ON/OFF per day, Sunday to Saturday. While it rings the pet hops and says "wake up". SNOOZE on screen or button A rings again in 5 minutes; STOP or button B stops it.
+- **Seasonal events**: on these days the pet greets you the first time you look in the daytime (+3 mood, once a day) and a decoration appears on the ground: New Year (1/1-3), Setsubun (2/3), Valentine's Day (2/14), Hinamatsuri (3/3), Children's Day (5/5), Tanabata (7/7), moon viewing (the day closest to a full moon between Sep 8 and Oct 10), Halloween (10/31), Christmas (12/24-25), and New Year's Eve (12/31).
+- **Outings**: when the day's steps reach 1500, 4000, and 8000 the pet walks off to the right and comes back 70-120 s later with a souvenir (+3 mood). It stays home when hungry, with poop, sick, or asleep. There are 12 souvenirs, shown on the third page of the encyclopedia.
 - **Mini games**: play them from the games page.
   - Rock-paper-scissors with a "look that way" round: pick the direction to point at (or look toward). A win gives +4 mood.
   - Timing jump: tap to jump over posts coming from the right; tap again in the air for a double jump. +1 mood per 3 jumps (up to +5).
@@ -27,7 +29,7 @@ It is forked from Corvelis/stackchan-pet-fw.
 | Button B | Toggle the display |
 | Hold A+B for 1 s | Show/hide the info screen |
 | Swipe left/right | Change page (clock, pomodoro, alarm, steps, games, encyclopedia, settings) |
-| Settings page | SET TIME, RESET BODY, WI-FI RECONNECT, RESET MOOD, CARE TEST, PET TEST |
+| Settings page | SET TIME, RESET BODY, WI-FI RECONNECT, RESET MOOD, CARE / PET / EVENT (for testing) |
 
 Set the time from SET TIME on the settings page.
 
